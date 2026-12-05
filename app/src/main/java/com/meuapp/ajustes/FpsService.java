@@ -9,15 +9,20 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
+import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.WindowManager;
 import android.widget.TextView;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 public class FpsService extends Service {
@@ -62,10 +67,12 @@ public class FpsService extends Service {
         janelas = getSystemService(WindowManager.class);
         contador = new TextView(this);
         contador.setText("FPS --");
-        contador.setTextColor(Color.GREEN);
+        contador.setTextColor(Color.WHITE);
         contador.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        contador.setBackgroundColor(0x99000000);
-        contador.setPadding(16, 6, 16, 6);
+        contador.setLetterSpacing(0.3f);
+        contador.setBackgroundColor(Color.BLACK);
+        contador.setIncludeFontPadding(false);
+        contador.setPadding(6, 2, 6, 2);
         posicao = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -94,61 +101,81 @@ public class FpsService extends Service {
         janelas.addView(contador, posicao);
     }
 
+    // Conta os quadros mostrados entre duas leituras e divide pelo tempo real
     private void medir() {
-        MainActivity.executar("dumpsys SurfaceFlinger --timestats -enable");
+        MainActivity.executar("dumpsys SurfaceFlinger --timestats -clear -enable");
+        Map<String, Integer> antes = new HashMap<>();
+        long tempoAntes = 0;
         while (rodando) {
-            MainActivity.executar("dumpsys SurfaceFlinger --timestats -clear");
+            long agora = SystemClock.elapsedRealtimeNanos();
+            String saida = MainActivity.executar("dumpsys SurfaceFlinger --timestats -dump"
+                    + " | grep -E 'layerName|totalFrames'");
+            Map<String, Integer> quadros = ler(saida);
+            if (tempoAntes != 0) {
+                String texto = calcular(antes, quadros, (agora - tempoAntes) / 1e9);
+                tela.post(() -> {
+                    if (contador != null) contador.setText(texto);
+                });
+            }
+            antes = quadros;
+            tempoAntes = agora;
             try {
                 Thread.sleep(1000);
             } catch (InterruptedException e) {
                 break;
             }
-            String saida = MainActivity.executar("dumpsys SurfaceFlinger --timestats -dump"
-                    + " | grep -E 'layerName|totalFrames|averageFPS'");
-            String texto = ler(saida);
-            tela.post(() -> {
-                if (contador != null) contador.setText(texto);
-            });
         }
         MainActivity.executar("dumpsys SurfaceFlinger --timestats -disable");
     }
 
-    // Pega a camada com mais quadros, dando preferência aos jogos da lista
-    private String ler(String saida) {
-        Set<String> jogos = prefs.getStringSet("jogos", new HashSet<>());
+    private Map<String, Integer> ler(String saida) {
+        Map<String, Integer> mapa = new HashMap<>();
         String camada = null;
-        int quadros = 0;
-        long melhor = -1;
-        String fps = "--";
         for (String linha : saida.split("\n")) {
             String[] p = linha.split("=", 2);
             if (p.length < 2) continue;
             String chave = p[0].trim(), valor = p[1].trim();
             if (chave.equals("layerName")) {
                 camada = valor;
-                quadros = 0;
             } else if (camada != null && chave.equals("totalFrames")) {
                 try {
-                    quadros = Integer.parseInt(valor);
-                } catch (NumberFormatException e) {
-                    quadros = 0;
-                }
-            } else if (camada != null && chave.equals("averageFPS")) {
-                if (camada.contains(getPackageName())) continue;
-                long nota = quadros;
-                for (String jogo : jogos) {
-                    if (camada.contains(jogo)) nota += 1000000;
-                }
-                if (nota > melhor) {
-                    try {
-                        fps = String.valueOf(Math.round(Float.parseFloat(valor)));
-                        melhor = nota;
-                    } catch (NumberFormatException ignorado) {
-                    }
+                    mapa.merge(camada, Integer.parseInt(valor), Integer::sum);
+                } catch (NumberFormatException ignorado) {
                 }
             }
         }
-        return "FPS " + fps;
+        return mapa;
+    }
+
+    // Usa a camada com mais quadros novos, dando preferência aos jogos da lista
+    private String calcular(Map<String, Integer> antes, Map<String, Integer> depois, double segundos) {
+        Set<String> jogos = prefs.getStringSet("jogos", new HashSet<>());
+        long melhor = 0;
+        int novos = 0;
+        for (Map.Entry<String, Integer> c : depois.entrySet()) {
+            if (c.getKey().contains(getPackageName()) || !antes.containsKey(c.getKey())) continue;
+            int diferenca = c.getValue() - antes.get(c.getKey());
+            if (diferenca <= 0) continue;
+            long nota = diferenca;
+            for (String jogo : jogos) {
+                if (c.getKey().contains(jogo)) nota += 1000000;
+            }
+            if (nota > melhor) {
+                melhor = nota;
+                novos = diferenca;
+            }
+        }
+        if (novos == 0) return "FPS --";
+        return "FPS " + Math.min(Math.round(novos / segundos), maximoDaTela());
+    }
+
+    private long maximoDaTela() {
+        float maximo = 60;
+        Display d = getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        for (Display.Mode m : d.getSupportedModes()) {
+            maximo = Math.max(maximo, m.getRefreshRate());
+        }
+        return Math.round(maximo);
     }
 
     @Override
