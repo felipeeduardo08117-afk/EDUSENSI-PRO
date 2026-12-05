@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
@@ -42,9 +43,19 @@ public class MainActivity extends Activity {
     private TextView status, log;
     private SharedPreferences prefs;
 
-    private final Shizuku.OnBinderReceivedListener ligou = this::atualizarStatus;
+    private final Shizuku.OnBinderReceivedListener ligou = this::aoConectar;
     private final Shizuku.OnBinderDeadListener caiu = this::atualizarStatus;
     private final Shizuku.OnRequestPermissionResultListener resposta = (c, r) -> atualizarStatus();
+
+    // Se o app foi reaberto com a resolução reduzida, restaura ao conectar
+    private void aoConectar() {
+        atualizarStatus();
+        String voltar = prefs.getString("restaurar", null);
+        if (voltar != null && pronto() && hasWindowFocus()) {
+            prefs.edit().remove("restaurar").apply();
+            rodar(voltar);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -74,21 +85,23 @@ public class MainActivity extends Activity {
         paginas.setPadding(0, 0, 0, 80);
         scroll.addView(paginas);
 
-        String[] nomes = {"Tela", "Toque", "Jogos", "FPS"};
-        LinearLayout[] pagina = new LinearLayout[4];
-        Button[] aba = new Button[4];
-        for (int i = 0; i < 4; i++) {
+        String[] nomes = {"Tela", "Toque", "Jogos", "FPS", "Turbo"};
+        LinearLayout[] pagina = new LinearLayout[5];
+        Button[] aba = new Button[5];
+        for (int i = 0; i < 5; i++) {
             final int n = i;
             pagina[i] = new LinearLayout(this);
             pagina[i].setOrientation(LinearLayout.VERTICAL);
             paginas.addView(pagina[i]);
             aba[i] = criarBotao(nomes[i], () -> {
-                for (int k = 0; k < 4; k++) {
+                for (int k = 0; k < 5; k++) {
                     pagina[k].setVisibility(k == n ? View.VISIBLE : View.GONE);
                     pintar(aba[k], k == n ? DESTAQUE : BOTAO);
                 }
                 scroll.scrollTo(0, 0);
             });
+            aba[i].setTextSize(12);
+            aba[i].setPadding(0, 0, 0, 0);
             abas.addView(aba[i], new LinearLayout.LayoutParams(0, -2, 1));
         }
 
@@ -139,6 +152,21 @@ public class MainActivity extends Activity {
         });
         texto("Arraste o contador com o dedo para qualquer lugar da tela.", 12);
 
+        cartao(pagina[4], "Limpeza");
+        botao("Limpar cache de todos os apps",
+                () -> rodar("pm trim-caches 999G && echo Cache limpo"));
+        botao("Fechar apps em segundo plano",
+                () -> rodar("am kill-all && echo Apps em segundo plano fechados"));
+
+        cartao(pagina[4], "Suspender apps");
+        texto("App suspenso não abre nem notifica até ser reativado.", 12);
+        botao("Escolher apps para suspender", this::escolherSuspensos);
+        botao("Reativar todos os apps", () -> rodar(
+                "for p in $(pm list packages -3 | cut -d: -f2); do pm unsuspend $p >/dev/null; done; echo Apps reativados"));
+
+        cartao(pagina[4], "Máximo desempenho");
+        texto("Na aba Jogos, toque no jogo e escolha Turbo.", 12);
+
         cartao(paginas, "Resultado dos comandos");
         log = texto("", 12);
         log.setTextIsSelectable(true);
@@ -154,6 +182,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        String voltar = prefs.getString("restaurar", null);
+        if (voltar != null && pronto()) {
+            prefs.edit().remove("restaurar").apply();
+            rodar(voltar);
+        }
         atualizarStatus();
     }
 
@@ -368,18 +401,17 @@ public class MainActivity extends Activity {
     }
 
     private void menuJogo(String pacote) {
-        String[] opcoes = {"Jogar", "Prioridade de desempenho", "Resolução 90%", "Resolução 80%",
-                "Resolução 70%", "Resolução 50%", "Resolução 40%", "Resolução 30%",
+        int res = prefs.getInt("res_" + pacote, 100);
+        String[] opcoes = {"Jogar", "Turbo: otimizar e jogar", "Resolução ao jogar (" + res + "%)",
                 "Restaurar jogo", "Remover da lista"};
-        String[] fatores = {"0.9", "0.8", "0.7", "0.5", "0.4", "0.3"};
         new AlertDialog.Builder(this)
                 .setTitle(nome(pacote))
                 .setItems(opcoes, (d, n) -> {
-                    if (n == 0) jogar(pacote);
-                    if (n == 1) desempenho(pacote);
-                    if (n >= 2 && n <= 7) reduzir(pacote, fatores[n - 2]);
-                    if (n == 8) restaurarJogo(pacote);
-                    if (n == 9) {
+                    if (n == 0) jogar(pacote, false);
+                    if (n == 1) jogar(pacote, true);
+                    if (n == 2) escolherResolucao(pacote);
+                    if (n == 3) restaurarJogo(pacote);
+                    if (n == 4) {
                         Set<String> s = jogos();
                         s.remove(pacote);
                         prefs.edit().putStringSet("jogos", s).apply();
@@ -389,28 +421,60 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void escolherResolucao(String pacote) {
+        int[] valores = {100, 90, 80, 70, 60, 50, 40, 30};
+        String[] nomes = {"Normal", "90%", "80%", "70%", "60%", "50%", "40%", "30%"};
+        new AlertDialog.Builder(this)
+                .setTitle("Resolução ao jogar")
+                .setItems(nomes, (d, n) -> {
+                    prefs.edit().putInt("res_" + pacote, valores[n]).apply();
+                    aviso("Salvo. Toque em Jogar. Ao voltar para este app, a tela é restaurada.");
+                })
+                .show();
+    }
+
+    private void escolherSuspensos() {
+        String teclado = Settings.Secure.getString(getContentResolver(),
+                Settings.Secure.DEFAULT_INPUT_METHOD);
+        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        TreeMap<String, String> apps = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
+            String pacote = r.activityInfo.packageName;
+            boolean sistema = (r.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+            if (sistema || pacote.equals(getPackageName())
+                    || pacote.equals("moe.shizuku.privileged.api")
+                    || (teclado != null && teclado.startsWith(pacote + "/"))
+                    || jogos().contains(pacote)) {
+                continue;
+            }
+            apps.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
+        }
+        String[] nomes = apps.keySet().toArray(new String[0]);
+        boolean[] marcados = new boolean[nomes.length];
+        new AlertDialog.Builder(this)
+                .setTitle("Suspender quais apps?")
+                .setMultiChoiceItems(nomes, marcados, (d, n, m) -> marcados[n] = m)
+                .setPositiveButton("Suspender", (d, w) -> {
+                    StringBuilder cmd = new StringBuilder();
+                    for (int n = 0; n < nomes.length; n++) {
+                        if (marcados[n]) {
+                            cmd.append("pm suspend --user 0 ").append(apps.get(nomes[n])).append("; ");
+                        }
+                    }
+                    if (cmd.length() > 0) rodar(cmd.toString());
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
     private boolean temModoJogo() {
         if (Build.VERSION.SDK_INT >= 31) return true;
         aviso("Precisa de Android 12 ou mais novo");
         return false;
     }
 
-    private void desempenho(String pacote) {
-        if (temModoJogo()) {
-            rodar("cmd game mode performance " + pacote
-                    + "; cmd package compile -m speed -f " + pacote);
-        }
-    }
-
-    private void reduzir(String pacote, String fator) {
-        if (temModoJogo()) {
-            rodar("device_config put game_overlay " + pacote + " mode=2,downscaleFactor=" + fator
-                    + "; cmd game mode performance " + pacote
-                    + "; am force-stop " + pacote);
-        }
-    }
-
     private void restaurarJogo(String pacote) {
+        prefs.edit().remove("res_" + pacote).apply();
         if (temModoJogo()) {
             rodar("device_config delete game_overlay " + pacote
                     + "; cmd game mode standard " + pacote
@@ -418,7 +482,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void jogar(String pacote) {
+    private void jogar(String pacote, boolean turbo) {
         if (!pronto()) {
             aviso("Ative o Shizuku primeiro");
             return;
@@ -428,10 +492,49 @@ public class MainActivity extends Activity {
             aviso("Jogo não encontrado");
             return;
         }
-        startActivity(i);
+        int res = prefs.getInt("res_" + pacote, 100);
+        fila.execute(() -> {
+            StringBuilder cmd = new StringBuilder();
+            String voltar = null;
+            if (turbo || res < 100) {
+                cmd.append("am force-stop ").append(pacote).append("; ");
+            }
+            if (turbo) {
+                cmd.append("am kill-all; pm trim-caches 999G; ")
+                        .append("am set-standby-bucket ").append(pacote).append(" active; ")
+                        .append("dumpsys deviceidle whitelist +").append(pacote).append("; ");
+                if (Build.VERSION.SDK_INT >= 31) {
+                    cmd.append("cmd game mode performance ").append(pacote).append("; ")
+                            .append("cmd package compile -m speed -f ").append(pacote).append("; ");
+                }
+            }
+            if (res < 100) {
+                String s = executar("wm size; wm density");
+                int[] tam = ler(s, "Physical", "(\\d+)x(\\d+)");
+                int[] den = ler(s, "Physical", "(\\d+)(?!\\d|x)");
+                if (tam != null && den != null) {
+                    int[] tamAntes = ler(s, "Override", "(\\d+)x(\\d+)");
+                    int[] denAntes = ler(s, "Override", "(\\d+)(?!\\d|x)");
+                    voltar = (tamAntes == null ? "wm size reset" : "wm size " + tamAntes[0] + "x" + tamAntes[1])
+                            + "; " + (denAntes == null ? "wm density reset" : "wm density " + denAntes[0]);
+                    cmd.append("wm size ").append(tam[0] * res / 100 / 2 * 2).append("x")
+                            .append(tam[1] * res / 100 / 2 * 2)
+                            .append("; wm density ").append(den[0] * res / 100).append("; ");
+                }
+            }
+            String saida = cmd.length() == 0 ? "" : executar(cmd.toString());
+            String restaurar = voltar;
+            tela.postDelayed(() -> {
+                // não troca o valor original se já havia uma restauração pendente
+                if (restaurar != null && !prefs.contains("restaurar")) {
+                    prefs.edit().putString("restaurar", restaurar).apply();
+                }
+                log.setText(saida);
+                startActivity(i);
+            }, 800);
+        });
+        if (turbo) aviso("Otimizando, aguarde o jogo abrir...");
     }
-
-    // ---------- Componentes ----------
 
     private TextView texto(String s, int tamanho) {
         TextView t = new TextView(this);
