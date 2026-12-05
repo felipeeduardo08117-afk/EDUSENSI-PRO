@@ -1,4 +1,3 @@
-
 package com.meuapp.ajustes;
 
 import android.app.Activity;
@@ -7,6 +6,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.provider.Settings;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -31,10 +35,12 @@ public class MainActivity extends Activity {
     private final ExecutorService fila = Executors.newSingleThreadExecutor();
     private final Handler tela = new Handler(Looper.getMainLooper());
     private final List<View> controles = new ArrayList<>();
+    static final int DESTAQUE = 0xFF8B5CF6; // cor do app
+    static final int FUNDO = 0xFF0F0F14, CARTAO = 0xFF1C1C26, BOTAO = 0xFF2D2D3D;
+
     private LinearLayout raiz, listaJogos;
     private TextView status, log;
     private SharedPreferences prefs;
-    private boolean saturacaoDeJogo = false;
 
     private final Shizuku.OnBinderReceivedListener ligou = this::atualizarStatus;
     private final Shizuku.OnBinderDeadListener caiu = this::atualizarStatus;
@@ -45,49 +51,98 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         prefs = getSharedPreferences("config", MODE_PRIVATE);
 
+        LinearLayout base = new LinearLayout(this);
+        base.setOrientation(LinearLayout.VERTICAL);
+        base.setBackgroundColor(FUNDO);
+        base.setFitsSystemWindows(true);
+        base.setPadding(32, 24, 32, 0);
+        setContentView(base);
+
+        raiz = base;
+        TextView topo = texto("EDUSENSI PRO", 26);
+        topo.setTextColor(DESTAQUE);
+        topo.setTypeface(Typeface.DEFAULT_BOLD);
+        status = texto("", 14);
+        raiz.addView(criarBotao("Conectar ao Shizuku", this::pedirPermissao));
+
+        LinearLayout abas = linha();
+        base.addView(abas);
         ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true);
-        raiz = new LinearLayout(this);
-        raiz.setOrientation(LinearLayout.VERTICAL);
-        raiz.setPadding(40, 40, 40, 80);
-        scroll.addView(raiz);
-        setContentView(scroll);
+        base.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout paginas = new LinearLayout(this);
+        paginas.setOrientation(LinearLayout.VERTICAL);
+        paginas.setPadding(0, 0, 0, 80);
+        scroll.addView(paginas);
 
-        status = texto("", 18);
-        Button permissao = new Button(this);
-        permissao.setText("Conectar ao Shizuku");
-        permissao.setOnClickListener(v -> pedirPermissao());
-        raiz.addView(permissao);
+        String[] nomes = {"Tela", "Toque", "Jogos", "FPS"};
+        LinearLayout[] pagina = new LinearLayout[4];
+        Button[] aba = new Button[4];
+        for (int i = 0; i < 4; i++) {
+            final int n = i;
+            pagina[i] = new LinearLayout(this);
+            pagina[i].setOrientation(LinearLayout.VERTICAL);
+            paginas.addView(pagina[i]);
+            aba[i] = criarBotao(nomes[i], () -> {
+                for (int k = 0; k < 4; k++) {
+                    pagina[k].setVisibility(k == n ? View.VISIBLE : View.GONE);
+                    pintar(aba[k], k == n ? DESTAQUE : BOTAO);
+                }
+                scroll.scrollTo(0, 0);
+            });
+            abas.addView(aba[i], new LinearLayout.LayoutParams(0, -2, 1));
+        }
 
-        titulo("DPI");
+        cartao(pagina[0], "DPI");
         EditText dpi = campo("Ex: 440");
         botao("Aplicar DPI", () -> aplicarDpi(dpi.getText().toString()));
         botao("Restaurar DPI", () -> rodar("wm density reset"));
 
-        titulo("Resolução da tela");
-        for (int p : new int[]{90, 80, 70}) {
-            botao("Resolução " + p + "%", () -> aplicarResolucao(p));
-        }
+        cartao(pagina[0], "Resolução da tela");
+        grade(new String[]{"90%", "80%", "70%"}, new int[]{90, 80, 70}, this::aplicarResolucao);
+        grade(new String[]{"50%", "40%", "30%"}, new int[]{50, 40, 30}, this::aplicarResolucao);
         botao("Restaurar resolução e DPI", () -> rodar("wm size reset; wm density reset"));
 
-        titulo("Atraso do toque (tocar e segurar)");
-        barra(200, 1000, 400, " ms", v -> rodar("settings put secure long_press_timeout " + v));
+        cartao(pagina[0], "Saturação");
+        barra(0, 100, 100, " %", v -> rodar("cmd color_display set-saturation " + v));
+        texto("Sem root só dá para reduzir (100% = normal). Para cores mais fortes, use o Modo de tela do celular.", 12);
+        raiz.addView(criarBotao("Abrir configurações de tela",
+                () -> startActivity(new Intent(Settings.ACTION_DISPLAY_SETTINGS))));
 
-        titulo("Velocidade do ponteiro (mouse/touchpad)");
+        cartao(pagina[1], "Atraso do manter pressionado");
+        grade(new String[]{"0,3 s", "0,5 s"}, new int[]{300, 500}, this::atraso);
+        grade(new String[]{"1 s", "1,5 s"}, new int[]{1000, 1500}, this::atraso);
+        texto("Personalizar", 14);
+        barra(200, 1500, 300, " ms", this::atraso);
+
+        cartao(pagina[1], "Velocidade do ponteiro");
         barra(-7, 7, 0, "", v -> rodar("settings put system pointer_speed " + v));
 
-        titulo("Saturação da tela");
-        barra(50, 200, 100, " %", v -> saturar(v));
+        cartao(pagina[1], "Velocidade de rolagem");
+        texto("Cada marca usa um nome diferente. Toque abaixo e mande um print do resultado.", 12);
+        botao("Detectar ajustes do mouse", () -> rodar(
+                "for t in system secure global; do echo [$t]; settings list $t | grep -iE 'scroll|mouse|pointer|wheel'; done; true"));
 
-        titulo("Meus jogos");
+        cartao(pagina[2], "Meus jogos");
         botao("Adicionar jogo", this::escolherApp);
         listaJogos = new LinearLayout(this);
         listaJogos.setOrientation(LinearLayout.VERTICAL);
         raiz.addView(listaJogos);
 
-        titulo("Resultado dos comandos");
+        cartao(pagina[3], "Contador de FPS");
+        botao("Ligar contador", this::ligarFps);
+        raiz.addView(criarBotao("Desligar contador",
+                () -> stopService(new Intent(this, FpsService.class))));
+        texto("Tamanho", 14);
+        barra(10, 48, prefs.getInt("fps_tamanho", 18), "", v -> {
+            prefs.edit().putInt("fps_tamanho", v).apply();
+            if (FpsService.ligado) ligarFps();
+        });
+        texto("Arraste o contador com o dedo para qualquer lugar da tela.", 12);
+
+        cartao(paginas, "Resultado dos comandos");
         log = texto("", 12);
         log.setTextIsSelectable(true);
+        aba[0].performClick();
 
         mostrarJogos();
         Shizuku.addBinderReceivedListenerSticky(ligou);
@@ -99,10 +154,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (saturacaoDeJogo && pronto()) {
-            saturacaoDeJogo = false;
-            saturar(100);
-        }
         atualizarStatus();
     }
 
@@ -113,6 +164,8 @@ public class MainActivity extends Activity {
         Shizuku.removeRequestPermissionResultListener(resposta);
         super.onDestroy();
     }
+
+    // ---------- Shizuku ----------
 
     private boolean pronto() {
         try {
@@ -138,7 +191,7 @@ public class MainActivity extends Activity {
         for (View v : controles) v.setEnabled(ok);
     }
 
-    private String executar(String cmd) {
+    static String executar(String cmd) {
         try {
             Method m = Shizuku.class.getDeclaredMethod("newProcess",
                     String[].class, String[].class, String.class);
@@ -168,6 +221,8 @@ public class MainActivity extends Activity {
             tela.post(() -> log.setText("> " + cmd + "\n" + (saida.isEmpty() ? "OK" : saida)));
         });
     }
+
+    // ---------- Tela ----------
 
     private int[] ler(String saida, String tipo, String regex) {
         Matcher m = Pattern.compile(tipo + " \\w+: " + regex).matcher(saida);
@@ -225,6 +280,7 @@ public class MainActivity extends Activity {
         });
     }
 
+    // Se não confirmar em 10 segundos, volta sozinho
     private void comConfirmacao(String novo, String voltar) {
         rodar(novo);
         final boolean[] decidido = {false};
@@ -246,8 +302,28 @@ public class MainActivity extends Activity {
         }, 10000);
     }
 
-    private void saturar(int porcento) {
-        rodar("service call SurfaceFlinger 1022 f " + (porcento / 100f));
+    private void atraso(int ms) {
+        rodar("settings put secure long_press_timeout " + ms);
+    }
+
+    private void ligarFps() {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        fila.execute(() -> {
+            String saida = executar("appops set " + getPackageName() + " SYSTEM_ALERT_WINDOW allow");
+            tela.postDelayed(() -> {
+                if (Settings.canDrawOverlays(this)) {
+                    startForegroundService(new Intent(this, FpsService.class));
+                } else {
+                    log.setText(saida);
+                    aviso("Permita aparecer sobre outros apps");
+                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName())));
+                }
+            }, 500);
+        });
     }
 
     private Set<String> jogos() {
@@ -287,27 +363,21 @@ public class MainActivity extends Activity {
     private void mostrarJogos() {
         listaJogos.removeAllViews();
         for (String pacote : jogos()) {
-            Button b = new Button(this);
-            b.setText(nome(pacote));
-            b.setOnClickListener(v -> menuJogo(pacote));
-            listaJogos.addView(b);
+            listaJogos.addView(criarBotao(nome(pacote), () -> menuJogo(pacote)));
         }
     }
 
     private void menuJogo(String pacote) {
         String[] opcoes = {"Jogar", "Prioridade de desempenho", "Resolução 90%", "Resolução 80%",
-                "Resolução 70%", "Saturação normal", "Saturação 130%", "Saturação 160%",
+                "Resolução 70%", "Resolução 50%", "Resolução 40%", "Resolução 30%",
                 "Restaurar jogo", "Remover da lista"};
+        String[] fatores = {"0.9", "0.8", "0.7", "0.5", "0.4", "0.3"};
         new AlertDialog.Builder(this)
                 .setTitle(nome(pacote))
                 .setItems(opcoes, (d, n) -> {
                     if (n == 0) jogar(pacote);
                     if (n == 1) desempenho(pacote);
-                    if (n >= 2 && n <= 4) reduzir(pacote, new String[]{"0.9", "0.8", "0.7"}[n - 2]);
-                    if (n >= 5 && n <= 7) {
-                        prefs.edit().putInt("sat_" + pacote, new int[]{100, 130, 160}[n - 5]).apply();
-                        aviso("Salvo");
-                    }
+                    if (n >= 2 && n <= 7) reduzir(pacote, fatores[n - 2]);
                     if (n == 8) restaurarJogo(pacote);
                     if (n == 9) {
                         Set<String> s = jogos();
@@ -341,7 +411,6 @@ public class MainActivity extends Activity {
     }
 
     private void restaurarJogo(String pacote) {
-        prefs.edit().remove("sat_" + pacote).apply();
         if (temModoJogo()) {
             rodar("device_config delete game_overlay " + pacote
                     + "; cmd game mode standard " + pacote
@@ -359,38 +428,86 @@ public class MainActivity extends Activity {
             aviso("Jogo não encontrado");
             return;
         }
-        int sat = prefs.getInt("sat_" + pacote, 100);
-        if (sat != 100) {
-            saturar(sat);
-            saturacaoDeJogo = true;
-        }
         startActivity(i);
     }
+
+    // ---------- Componentes ----------
 
     private TextView texto(String s, int tamanho) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(tamanho);
+        t.setTextColor(Color.WHITE);
+        t.setPadding(0, 8, 0, 8);
         raiz.addView(t);
         return t;
     }
 
-    private void titulo(String s) {
-        texto(s, 20).setPadding(0, 48, 0, 12);
+    private void cartao(LinearLayout pai, String titulo) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(32, 24, 32, 32);
+        pintar(c, CARTAO);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = 28;
+        pai.addView(c, p);
+        raiz = c;
+        TextView t = texto(titulo, 18);
+        t.setTextColor(DESTAQUE);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+    }
+
+    private LinearLayout linha() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        return l;
+    }
+
+    private void pintar(View v, int cor) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(cor);
+        g.setCornerRadius(28);
+        v.setBackground(g);
+    }
+
+    private Button criarBotao(String s, Runnable acao) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        pintar(b, BOTAO);
+        b.setOnClickListener(v -> acao.run());
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.setMargins(6, 8, 6, 8);
+        b.setLayoutParams(p);
+        return b;
+    }
+
+    private void grade(String[] nomes, int[] valores, Valor acao) {
+        LinearLayout l = linha();
+        raiz.addView(l);
+        for (int i = 0; i < nomes.length; i++) {
+            final int valor = valores[i];
+            Button b = criarBotao(nomes[i], () -> acao.usar(valor));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            p.setMargins(6, 8, 6, 8);
+            l.addView(b, p);
+            controles.add(b);
+        }
     }
 
     private EditText campo(String dica) {
         EditText e = new EditText(this);
         e.setHint(dica);
         e.setInputType(InputType.TYPE_CLASS_NUMBER);
+        e.setTextColor(Color.WHITE);
+        e.setHintTextColor(Color.GRAY);
         raiz.addView(e);
         return e;
     }
 
     private void botao(String s, Runnable acao) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setOnClickListener(v -> acao.run());
+        Button b = criarBotao(s, acao);
         raiz.addView(b);
         controles.add(b);
     }
