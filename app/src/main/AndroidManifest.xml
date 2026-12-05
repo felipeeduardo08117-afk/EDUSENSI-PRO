@@ -8,6 +8,7 @@
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
     <application
+        android:name=".Relator"
         android:label="Edusensi Pro"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity
