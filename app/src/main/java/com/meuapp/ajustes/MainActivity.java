@@ -46,6 +46,11 @@ public class MainActivity extends Activity {
     private LinearLayout raiz, listaJogos;
     private TextView status, log, larguraAtual;
     private Button conectar;
+    private SeekBar barraLargura;
+    private TextView novoValor;
+    private int alvoLargura = 630;
+    private boolean largTocada = false;
+    private final Map<String, String> ligarCmds = new HashMap<>();
     private final List<Button> botoesHz = new ArrayList<>();
     private SharedPreferences prefs;
 
@@ -70,10 +75,28 @@ public class MainActivity extends Activity {
         setContentView(base);
 
         raiz = base;
-        TextView topo = texto("EDUSENSI PRO", 28);
-        topo.setTextColor(DESTAQUE);
-        topo.setTypeface(Typeface.DEFAULT_BOLD);
-        topo.setLetterSpacing(0.12f);
+        LinearLayout marca = linha();
+        marca.setGravity(Gravity.CENTER_VERTICAL);
+        marca.setPadding(6, 8, 6, 0);
+        raiz.addView(marca);
+        TextView nome1 = new TextView(this);
+        nome1.setText("EDUSENSI");
+        nome1.setTextSize(27);
+        nome1.setTypeface(Typeface.DEFAULT_BOLD);
+        nome1.setTextColor(Color.WHITE);
+        nome1.setLetterSpacing(0.08f);
+        TextView nome2 = new TextView(this);
+        nome2.setText("PRO");
+        nome2.setTextSize(15);
+        nome2.setTypeface(Typeface.DEFAULT_BOLD);
+        nome2.setTextColor(Color.WHITE);
+        nome2.setLetterSpacing(0.15f);
+        nome2.setPadding(22, 8, 22, 8);
+        pintar(nome2, DESTAQUE);
+        LinearLayout.LayoutParams pn = new LinearLayout.LayoutParams(-2, -2);
+        pn.leftMargin = 20;
+        marca.addView(nome1);
+        marca.addView(nome2, pn);
         TextView sub = texto("OTIMIZADOR PARA JOGOS", 11);
         sub.setTextColor(0xFF8A8A99);
         sub.setLetterSpacing(0.2f);
@@ -118,54 +141,59 @@ public class MainActivity extends Activity {
             abas.addView(aba[i], new LinearLayout.LayoutParams(0, -2, 1));
         }
 
-        cartao(pagina[0], "Largura mínima (DPI)");
-        texto("VALOR ATUAL", 11).setTextColor(0xFF8A8A99);
-        larguraAtual = texto("--", 52);
-        larguraAtual.setGravity(Gravity.CENTER);
-        larguraAtual.setTypeface(Typeface.DEFAULT_BOLD);
-        larguraAtual.setTextColor(DESTAQUE);
-        TextView dica = texto("dp · número maior deixa tudo menor", 12);
-        dica.setGravity(Gravity.CENTER);
-        dica.setTextColor(0xFF8A8A99);
+        cartao(pagina[0], "Largura mínima");
+        TextView subL = texto("Mesmo número de Opções do desenvolvedor", 12);
+        subL.setTextColor(0xFF8A8A99);
+        LinearLayout pares = linha();
+        raiz.addView(pares);
+        larguraAtual = new TextView(this);
+        novoValor = new TextView(this);
+        pares.addView(ladrilho("ATUAL", larguraAtual, DESTAQUE), ladrilhoParams());
+        pares.addView(ladrilho("NOVO", novoValor, Color.WHITE), ladrilhoParams());
 
         LinearLayout passo = linha();
         passo.setGravity(Gravity.CENTER_VERTICAL);
         raiz.addView(passo);
-        EditText largura = new EditText(this);
-        largura.setHint("Novo valor");
-        largura.setInputType(InputType.TYPE_CLASS_NUMBER);
-        largura.setTextColor(Color.WHITE);
-        largura.setHintTextColor(Color.GRAY);
-        largura.setTextSize(22);
-        largura.setGravity(Gravity.CENTER);
-        largura.setPadding(24, 28, 24, 28);
-        pintar(largura, FUNDO);
-        Button menos = criarBotao("−", () -> mudarCampo(largura, -10));
-        Button mais = criarBotao("+", () -> mudarCampo(largura, 10));
-        menos.setTextSize(22);
-        mais.setTextSize(22);
-        LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(0, -2, 1);
+        barraLargura = new SeekBar(this);
+        barraLargura.setMax(900 - 320);
+        barraLargura.setProgress(alvoLargura - 320);
+        barraLargura.setProgressTintList(ColorStateList.valueOf(DESTAQUE));
+        barraLargura.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
+        barraLargura.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar x, int pr, boolean usuario) {
+                alvoLargura = pr + 320;
+                novoValor.setText(String.valueOf(alvoLargura));
+                if (usuario) largTocada = true;
+            }
+            public void onStartTrackingTouch(SeekBar x) {}
+            public void onStopTrackingTouch(SeekBar x) {}
+        });
+        novoValor.setText(String.valueOf(alvoLargura));
+        Button menos = criarBotao("−", () -> {
+            largTocada = true;
+            barraLargura.setProgress(barraLargura.getProgress() - 1);
+        });
+        Button mais = criarBotao("+", () -> {
+            largTocada = true;
+            barraLargura.setProgress(barraLargura.getProgress() + 1);
+        });
+        menos.setTextSize(20);
+        mais.setTextSize(20);
+        LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(130, -2);
         pb.setMargins(6, 8, 6, 8);
-        LinearLayout.LayoutParams pc = new LinearLayout.LayoutParams(0, -2, 2);
-        pc.setMargins(6, 8, 6, 8);
         passo.addView(menos, pb);
-        passo.addView(largura, pc);
+        passo.addView(barraLargura, new LinearLayout.LayoutParams(0, -2, 1));
         passo.addView(mais, pb);
         controles.add(menos);
         controles.add(mais);
 
-        texto("ATALHOS", 11).setTextColor(0xFF8A8A99);
-        grade(new String[]{"500", "600", "630", "700"}, new int[]{500, 600, 630, 700},
-                v -> largura.setText(String.valueOf(v)));
+        grade(new String[]{"500", "600", "630", "700"}, new int[]{500, 600, 630, 700}, v -> {
+            largTocada = true;
+            barraLargura.setProgress(v - 320);
+        });
         LinearLayout acoes = linha();
         raiz.addView(acoes);
-        Button aplicar = criarBotao("Aplicar", () -> {
-            try {
-                aplicarLargura(Integer.parseInt(largura.getText().toString().trim()));
-            } catch (NumberFormatException e) {
-                aviso("Digite um número");
-            }
-        });
+        Button aplicar = criarBotao("Aplicar", () -> aplicarLargura(alvoLargura));
         aplicar.setTypeface(Typeface.DEFAULT_BOLD);
         pintar(aplicar, DESTAQUE);
         Button voltarLargura = criarBotao("Restaurar", this::restaurarLargura);
@@ -175,19 +203,32 @@ public class MainActivity extends Activity {
             acoes.addView(bt, p);
             controles.add(bt);
         }
-        texto("Se ficar ruim, volta sozinho em 10 segundos.", 12).setGravity(Gravity.CENTER);
+        TextView rod = texto("Número maior deixa tudo menor. Se ficar ruim, volta sozinho em 10 s.", 12);
+        rod.setTextColor(0xFF8A8A99);
 
         cartao(pagina[0], "Taxa de atualização");
-        grade(new String[]{"Auto", "60 Hz", "90 Hz", "120 Hz"}, new int[]{0, 60, 90, 120}, this::forcarHz);
-        LinearLayout linhaHz = (LinearLayout) raiz.getChildAt(raiz.getChildCount() - 1);
-        for (int i = 0; i < linhaHz.getChildCount(); i++) {
-            Button bh = (Button) linhaHz.getChildAt(i);
-            bh.setTextSize(12);
-            bh.setPadding(0, 0, 0, 0);
+        LinearLayout seg = linha();
+        pintar(seg, FUNDO);
+        seg.setPadding(8, 8, 8, 8);
+        LinearLayout.LayoutParams ls = new LinearLayout.LayoutParams(-1, -2);
+        ls.setMargins(6, 12, 6, 8);
+        raiz.addView(seg, ls);
+        String[] nh = {"Auto", "60 Hz", "90 Hz", "120 Hz"};
+        int[] vh = {0, 60, 90, 120};
+        for (int i = 0; i < nh.length; i++) {
+            final int hzv = vh[i];
+            Button bh = criarBotao(nh[i], () -> forcarHz(hzv));
+            bh.setTextSize(13);
+            bh.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams lh = new LinearLayout.LayoutParams(0, -2, 1);
+            lh.setMargins(4, 4, 4, 4);
+            seg.addView(bh, lh);
             botoesHz.add(bh);
+            controles.add(bh);
         }
         marcarHz();
-        texto("Sua tela: " + taxasDaTela() + ". Auto volta ao padrão.", 12).setGravity(Gravity.CENTER);
+        TextView infoHz = texto("Telas aceitas: " + taxasDaTela() + ". Auto volta ao padrão.", 12);
+        infoHz.setTextColor(0xFF8A8A99);
 
         cartao(pagina[0], "Saturação");
         barra(0, 100, 100, " %", v -> rodar("cmd color_display set-saturation " + v));
@@ -374,16 +415,31 @@ public class MainActivity extends Activity {
         return t == null ? 0 : Math.min(t[0], t[1]);
     }
 
+    // Lê a largura mínima real que o sistema está usando (igual às Opções do desenvolvedor)
+    private int swAtual() {
+        Matcher m = Pattern.compile("sw(\\d+)dp").matcher(executar("am get-config"));
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
     private void lerLargura() {
         if (!pronto()) return;
         fila.execute(() -> {
-            String s = executar("wm size; wm density");
-            int[] d = ler(s, "Override", "(\\d+)(?!\\d|x)");
-            if (d == null) d = ler(s, "Physical", "(\\d+)(?!\\d|x)");
-            int lado = menorLado(s);
-            if (d == null || lado == 0) return;
-            String valor = String.valueOf(lado * 160 / d[0]);
-            tela.post(() -> larguraAtual.setText(valor));
+            int sw = swAtual();
+            if (sw == 0) {
+                String s = executar("wm size; wm density");
+                int[] d = ler(s, "Override", "(\\d+)(?!\\d|x)");
+                if (d == null) d = ler(s, "Physical", "(\\d+)(?!\\d|x)");
+                int lado = menorLado(s);
+                if (d == null || lado == 0) return;
+                sw = lado * 160 / d[0];
+            }
+            final int valor = sw;
+            tela.post(() -> {
+                larguraAtual.setText(String.valueOf(valor));
+                if (!largTocada && valor >= 320 && valor <= 900) {
+                    barraLargura.setProgress(valor - 320);
+                }
+            });
         });
     }
 
@@ -406,7 +462,23 @@ public class MainActivity extends Activity {
             if (!prefs.contains("dpi_original")) {
                 prefs.edit().putString("dpi_original", voltar).apply();
             }
-            tela.post(() -> comConfirmacao("wm density " + (lado * 160 / dp), voltar));
+            // aplica e confere o valor real; ajusta até bater com o pedido
+            int dens = lado * 160 / dp;
+            for (int t = 0; t < 4; t++) {
+                executar("wm density " + dens);
+                int sw = swAtual();
+                if (sw == 0 || sw == dp) break;
+                int novo = Math.round(dens * (float) sw / dp);
+                if (novo == dens) break;
+                dens = novo;
+            }
+            executar("wm density " + dens);
+            final int usado = dens;
+            tela.post(() -> {
+                log.setText("Densidade usada: " + usado);
+                lerLargura();
+                perguntarManter(voltar);
+            });
         });
     }
 
@@ -422,9 +494,7 @@ public class MainActivity extends Activity {
     }
 
     // Se não confirmar em 10 segundos, volta sozinho
-    private void comConfirmacao(String novo, String voltar) {
-        rodar(novo);
-        lerLargura();
+    private void perguntarManter(String voltar) {
         final boolean[] decidido = {false};
         AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle("Manter esta configuração?")
@@ -599,7 +669,7 @@ public class MainActivity extends Activity {
         int atual = prefs.getInt("hz", -1);
         int[] valores = {0, 60, 90, 120};
         for (int i = 0; i < botoesHz.size(); i++) {
-            pintar(botoesHz.get(i), valores[i] == atual ? DESTAQUE : BOTAO);
+            pintar(botoesHz.get(i), valores[i] == atual ? DESTAQUE : 0x00000000);
         }
     }
 
@@ -707,6 +777,16 @@ public class MainActivity extends Activity {
             if (turbo || !down.isEmpty()) {
                 cmd.append("am force-stop ").append(pacote).append("; ");
             }
+            // reaplica o que você escolheu, mesmo sem Turbo
+            int hzSalvo = prefs.getInt("hz", 0);
+            if (!turbo && hzSalvo > 0) {
+                cmd.append(comandoHz(hzSalvo));
+            }
+            for (Map.Entry<String, String> en : ligarCmds.entrySet()) {
+                if (prefs.getBoolean("opt_" + en.getKey(), false)) {
+                    cmd.append(en.getValue()).append("; ");
+                }
+            }
             if (turbo) {
                 if (down.isEmpty()) {
                     cmd.append("device_config delete game_overlay ").append(pacote).append("; ");
@@ -732,6 +812,8 @@ public class MainActivity extends Activity {
             tela.postDelayed(() -> {
                 log.setText(saida);
                 startActivity(i);
+                // o contador se reajusta ao jogo que abriu
+                if (FpsService.ligado) tela.postDelayed(this::ligarFps, 2500);
             }, 100);
         });
     }
@@ -749,10 +831,10 @@ public class MainActivity extends Activity {
     private void cartao(LinearLayout pai, String titulo) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(32, 24, 32, 32);
+        c.setPadding(40, 32, 40, 40);
         pintar(c, CARTAO);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.topMargin = 28;
+        p.topMargin = 32;
         pai.addView(c, p);
         raiz = c;
         TextView t = texto(titulo, 18);
@@ -769,7 +851,7 @@ public class MainActivity extends Activity {
     private void pintar(View v, int cor) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(cor);
-        g.setCornerRadius(28);
+        g.setCornerRadius(36);
         v.setBackground(g);
     }
 
@@ -887,7 +969,36 @@ public class MainActivity extends Activity {
         l.addView(sw);
         raiz.addView(l);
         opcoes.add(sw);
+        ligarCmds.put(chave, ligar);
         controles.add(sw);
+    }
+
+    private LinearLayout ladrilho(String rotulo, TextView valor, int cor) {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setGravity(Gravity.CENTER);
+        l.setPadding(16, 24, 16, 24);
+        pintar(l, FUNDO);
+        TextView r = new TextView(this);
+        r.setText(rotulo);
+        r.setTextSize(11);
+        r.setLetterSpacing(0.2f);
+        r.setTextColor(0xFF8A8A99);
+        r.setGravity(Gravity.CENTER);
+        valor.setText("--");
+        valor.setTextSize(44);
+        valor.setTypeface(Typeface.DEFAULT_BOLD);
+        valor.setTextColor(cor);
+        valor.setGravity(Gravity.CENTER);
+        l.addView(r);
+        l.addView(valor);
+        return l;
+    }
+
+    private LinearLayout.LayoutParams ladrilhoParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+        p.setMargins(6, 12, 6, 12);
+        return p;
     }
 
     private void mudarCampo(EditText e, int passo) {
