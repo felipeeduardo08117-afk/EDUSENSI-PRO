@@ -294,6 +294,7 @@ public class MainActivity extends Activity {
             if (FpsService.ligado) ligarFps();
         });
         texto("Arraste o contador com o dedo para qualquer lugar da tela.", 12);
+        botao("Diagnóstico do contador", this::diagnosticoFps);
 
         cartao(pagina[2], "Resolução do jogo (gráficos)");
         TextView avisoDown = texto("Deixa só a imagem do jogo mais pixelada ao abrir por aqui (Jogar ou Turbo). Não mexe em DPI, largura mínima nem na tela.", 12);
@@ -720,6 +721,41 @@ public class MainActivity extends Activity {
                     : "settings put global " + chaves[i] + " " + novo));
         }
         return log.toString();
+    }
+
+    // Mostra no log cada camada do jogo e quantos quadros ela entrega (para conferir o contador)
+    private void diagnosticoFps() {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        aviso("Abra o jogo agora. A leitura é feita em 10 segundos.");
+        fila.execute(() -> {
+            try {
+                Thread.sleep(10000);
+            } catch (InterruptedException ignorado) {
+            }
+            StringBuilder r = new StringBuilder("Diagnóstico do contador\n");
+            String lista = executar("dumpsys SurfaceFlinger --list");
+            Set<String> js = jogos();
+            int n = 0;
+            for (String linha : lista.split("\n")) {
+                String nome = linha.trim();
+                boolean serve = false;
+                for (String j : js) if (nome.contains(j)) serve = true;
+                if (!serve || nome.contains("ActivityRecord") || nome.contains("Task=")
+                        || nome.startsWith("Background") || nome.startsWith("Bounds")) continue;
+                String lat = executar("dumpsys SurfaceFlinger --latency '" + nome.replaceAll("#\\d+$", "") + "'");
+                r.append(nome).append("\n  tela ").append(FpsService.contar(lat, 1))
+                        .append(" | pronto ").append(FpsService.contar(lat, 2))
+                        .append(" | pedido ").append(FpsService.contar(lat, 0)).append("\n");
+                if (++n >= 8) break;
+            }
+            if (n == 0) r.append("Nenhuma camada de jogo achada. Abra o jogo e tente de novo.\n");
+            r.append("Taxa da tela: ").append(executar("dumpsys display | grep -m1 -o 'mActiveSf[^,]*\\|fps=[0-9.]*'"));
+            final String texto = r.toString();
+            tela.post(() -> log.setText(texto));
+        });
     }
 
     private void restaurarTudoAgora() {
