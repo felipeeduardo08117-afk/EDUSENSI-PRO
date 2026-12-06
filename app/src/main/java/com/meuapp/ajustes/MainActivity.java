@@ -70,10 +70,20 @@ public class MainActivity extends Activity {
         setContentView(base);
 
         raiz = base;
-        TextView topo = texto("EDUSENSI PRO", 26);
+        TextView topo = texto("EDUSENSI PRO", 28);
         topo.setTextColor(DESTAQUE);
         topo.setTypeface(Typeface.DEFAULT_BOLD);
-        status = texto("", 14);
+        topo.setLetterSpacing(0.12f);
+        TextView sub = texto("OTIMIZADOR PARA JOGOS", 11);
+        sub.setTextColor(0xFF8A8A99);
+        sub.setLetterSpacing(0.2f);
+        status = texto("", 13);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(24, 14, 24, 14);
+        pintar(status, CARTAO);
+        LinearLayout.LayoutParams ps = new LinearLayout.LayoutParams(-1, -2);
+        ps.setMargins(6, 12, 6, 8);
+        status.setLayoutParams(ps);
         conectar = criarBotao("Conectar ao Shizuku", this::pedirPermissao);
         pintar(conectar, DESTAQUE);
         raiz.addView(conectar);
@@ -87,36 +97,66 @@ public class MainActivity extends Activity {
         paginas.setPadding(0, 0, 0, 80);
         scroll.addView(paginas);
 
-        String[] nomes = {"Tela", "Toque", "Jogos", "FPS", "Turbo"};
-        LinearLayout[] pagina = new LinearLayout[5];
-        Button[] aba = new Button[5];
-        for (int i = 0; i < 5; i++) {
+        String[] nomes = {"Tela", "Toque", "Mobilador", "Turbo"};
+        LinearLayout[] pagina = new LinearLayout[4];
+        Button[] aba = new Button[4];
+        for (int i = 0; i < nomes.length; i++) {
             final int n = i;
             pagina[i] = new LinearLayout(this);
             pagina[i].setOrientation(LinearLayout.VERTICAL);
             paginas.addView(pagina[i]);
             aba[i] = criarBotao(nomes[i], () -> {
-                for (int k = 0; k < 5; k++) {
+                for (int k = 0; k < nomes.length; k++) {
                     pagina[k].setVisibility(k == n ? View.VISIBLE : View.GONE);
                     pintar(aba[k], k == n ? DESTAQUE : BOTAO);
                 }
                 scroll.scrollTo(0, 0);
             });
-            aba[i].setTextSize(12);
+            aba[i].setTextSize(13);
+            aba[i].setTypeface(Typeface.DEFAULT_BOLD);
             aba[i].setPadding(0, 0, 0, 0);
             abas.addView(aba[i], new LinearLayout.LayoutParams(0, -2, 1));
         }
 
         cartao(pagina[0], "Largura mínima (DPI)");
-        larguraAtual = texto("--", 44);
+        texto("VALOR ATUAL", 11).setTextColor(0xFF8A8A99);
+        larguraAtual = texto("--", 52);
         larguraAtual.setGravity(Gravity.CENTER);
         larguraAtual.setTypeface(Typeface.DEFAULT_BOLD);
-        texto("valor atual do celular", 12).setGravity(Gravity.CENTER);
-        EditText largura = campo("Digite, ex: 630");
+        larguraAtual.setTextColor(DESTAQUE);
+        TextView dica = texto("dp · número maior deixa tudo menor", 12);
+        dica.setGravity(Gravity.CENTER);
+        dica.setTextColor(0xFF8A8A99);
+
+        LinearLayout passo = linha();
+        passo.setGravity(Gravity.CENTER_VERTICAL);
+        raiz.addView(passo);
+        EditText largura = new EditText(this);
+        largura.setHint("Novo valor");
+        largura.setInputType(InputType.TYPE_CLASS_NUMBER);
+        largura.setTextColor(Color.WHITE);
+        largura.setHintTextColor(Color.GRAY);
+        largura.setTextSize(22);
         largura.setGravity(Gravity.CENTER);
         largura.setPadding(24, 28, 24, 28);
         pintar(largura, FUNDO);
-        grade(new String[]{"500", "600", "630", "700"}, new int[]{500, 600, 630, 700}, this::aplicarLargura);
+        Button menos = criarBotao("−", () -> mudarCampo(largura, -10));
+        Button mais = criarBotao("+", () -> mudarCampo(largura, 10));
+        menos.setTextSize(22);
+        mais.setTextSize(22);
+        LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(0, -2, 1);
+        pb.setMargins(6, 8, 6, 8);
+        LinearLayout.LayoutParams pc = new LinearLayout.LayoutParams(0, -2, 2);
+        pc.setMargins(6, 8, 6, 8);
+        passo.addView(menos, pb);
+        passo.addView(largura, pc);
+        passo.addView(mais, pb);
+        controles.add(menos);
+        controles.add(mais);
+
+        texto("ATALHOS", 11).setTextColor(0xFF8A8A99);
+        grade(new String[]{"500", "600", "630", "700"}, new int[]{500, 600, 630, 700},
+                v -> largura.setText(String.valueOf(v)));
         LinearLayout acoes = linha();
         raiz.addView(acoes);
         Button aplicar = criarBotao("Aplicar", () -> {
@@ -126,6 +166,7 @@ public class MainActivity extends Activity {
                 aviso("Digite um número");
             }
         });
+        aplicar.setTypeface(Typeface.DEFAULT_BOLD);
         pintar(aplicar, DESTAQUE);
         Button voltarLargura = criarBotao("Restaurar", this::restaurarLargura);
         for (Button bt : new Button[]{aplicar, voltarLargura}) {
@@ -134,7 +175,7 @@ public class MainActivity extends Activity {
             acoes.addView(bt, p);
             controles.add(bt);
         }
-        texto("Número maior deixa tudo menor.", 12).setGravity(Gravity.CENTER);
+        texto("Se ficar ruim, volta sozinho em 10 segundos.", 12).setGravity(Gravity.CENTER);
 
         cartao(pagina[0], "Taxa de atualização");
         grade(new String[]{"Auto", "60 Hz", "90 Hz", "120 Hz"}, new int[]{0, 60, 90, 120}, this::forcarHz);
@@ -174,7 +215,7 @@ public class MainActivity extends Activity {
         listaJogos.setOrientation(LinearLayout.VERTICAL);
         raiz.addView(listaJogos);
 
-        cartao(pagina[3], "Contador de FPS");
+        cartao(pagina[2], "Contador de FPS");
         botao("Ligar contador", this::ligarFps);
         raiz.addView(criarBotao("Desligar contador",
                 () -> stopService(new Intent(this, FpsService.class))));
@@ -185,20 +226,49 @@ public class MainActivity extends Activity {
         });
         texto("Arraste o contador com o dedo para qualquer lugar da tela.", 12);
 
-        cartao(pagina[4], "Limpeza");
+        cartao(pagina[2], "Desempenho");
+        TextView d1 = texto("Ligue o que quiser. Cada opção pode ser desligada depois.", 12);
+        d1.setTextColor(0xFF8A8A99);
+        opcao("Reduzir animações de tela", "Desliga as animações do sistema.", "anim",
+                "settings put global window_animation_scale 0.0; settings put global transition_animation_scale 0.0; settings put global animator_duration_scale 0.0",
+                "settings put global window_animation_scale 1.0; settings put global transition_animation_scale 1.0; settings put global animator_duration_scale 1.0");
+        opcao("Renderização por GPU (Vulkan)", "Experimental. Vale para apps abertos depois.", "vulkan",
+                "setprop debug.hwui.renderer skiavk",
+                "setprop debug.hwui.renderer ''");
+        opcao("Forçar 2D pela GPU", "Experimental. Aceleração de hardware.", "gpu2d",
+                "setprop debug.sf.hw 1",
+                "setprop debug.sf.hw 0");
+        opcao("Desligar desfoque de janelas", "Menos carga gráfica na interface.", "blur",
+                "settings put global disable_window_blurs 1",
+                "settings put global disable_window_blurs 0");
+        opcao("Modo desempenho", "Desliga economia de energia e bateria adaptável.", "energia",
+                "settings put global low_power 0; settings put global adaptive_battery_management_enabled 0; settings put system psm_switch 0",
+                "settings put global adaptive_battery_management_enabled 1");
+        opcao("Menos buscas em segundo plano", "Para o Wi-Fi e o Bluetooth de buscarem sem parar.", "scan",
+                "settings put global wifi_scan_always_enabled 0; settings put global ble_scan_always_enabled 0",
+                "settings put global wifi_scan_always_enabled 1; settings put global ble_scan_always_enabled 1");
+        opcao("Liberar limite térmico", "Cuidado: o celular pode esquentar mais.", "termico",
+                "cmd thermalservice override-status 0",
+                "cmd thermalservice reset");
+        botao("Desligar todas as opções", () -> {
+            for (Switch sw : opcoes) if (sw.isChecked()) sw.setChecked(false);
+        });
+        texto("Efeito varia conforme o aparelho. Alguns comandos podem não existir no seu.", 12);
+
+        cartao(pagina[3], "Limpeza");
         botao("Limpar cache de todos os apps",
                 () -> rodar("pm trim-caches 999G && echo Cache limpo"));
         botao("Fechar apps em segundo plano",
                 () -> rodar("am kill-all && echo Apps em segundo plano fechados"));
 
-        cartao(pagina[4], "Suspender apps");
+        cartao(pagina[3], "Suspender apps");
         texto("App suspenso não abre nem notifica até ser reativado.", 12);
         botao("Escolher apps para suspender", this::escolherSuspensos);
         botao("Reativar todos os apps", () -> rodar(
                 "for p in $(pm list packages -3 | cut -d: -f2); do pm unsuspend $p >/dev/null; done; echo Apps reativados"));
 
-        cartao(pagina[4], "Máximo desempenho");
-        texto("Na aba Jogos, toque no jogo e escolha Turbo. Ele libera o limite de 60 FPS do Android 15+ e usa a taxa da aba Tela (padrão 120 Hz; Auto não mexe).", 12);
+        cartao(pagina[3], "Máximo desempenho");
+        texto("Na aba Mobilador, toque no jogo e escolha Turbo. Ele libera o limite de 60 FPS do Android 15+ e usa a taxa da aba Tela (padrão 120 Hz; Auto não mexe).", 12);
         botao("Compilar meus jogos (demora, faça 1 vez)", this::compilarJogos);
 
         cartao(paginas, "Resultado dos comandos");
@@ -249,7 +319,8 @@ public class MainActivity extends Activity {
 
     private void atualizarStatus() {
         boolean ok = pronto();
-        status.setText(ok ? "Shizuku ativado ✅" : "Shizuku desativado ❌ (app bloqueado)");
+        status.setText(ok ? "●  Shizuku conectado" : "●  Shizuku desconectado (app bloqueado)");
+        status.setTextColor(ok ? 0xFF4ADE80 : 0xFFF87171);
         conectar.setVisibility(ok ? View.GONE : View.VISIBLE);
         for (View v : controles) v.setEnabled(ok);
         if (ok) lerLargura();
@@ -776,6 +847,61 @@ public class MainActivity extends Activity {
         });
         raiz.addView(s);
         controles.add(s);
+    }
+
+    private final List<Switch> opcoes = new ArrayList<>();
+
+    private void opcao(String titulo, String descricao, String chave, String ligar, String desligar) {
+        LinearLayout l = linha();
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(0, 12, 0, 12);
+        LinearLayout textos = new LinearLayout(this);
+        textos.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(titulo);
+        t.setTextSize(15);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.WHITE);
+        TextView d = new TextView(this);
+        d.setText(descricao);
+        d.setTextSize(12);
+        d.setTextColor(0xFF8A8A99);
+        textos.addView(t);
+        textos.addView(d);
+        l.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs.getBoolean("opt_" + chave, false));
+        sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
+        sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
+        sw.setOnCheckedChangeListener((x, ligado) -> {
+            if (!pronto()) {
+                if (ligado) {
+                    x.setChecked(false);
+                    aviso("Ative o Shizuku primeiro");
+                }
+                return;
+            }
+            prefs.edit().putBoolean("opt_" + chave, ligado).apply();
+            rodar(ligado ? ligar : desligar);
+        });
+        l.addView(sw);
+        raiz.addView(l);
+        opcoes.add(sw);
+        controles.add(sw);
+    }
+
+    private void mudarCampo(EditText e, int passo) {
+        int atual;
+        try {
+            atual = Integer.parseInt(e.getText().toString().trim());
+        } catch (NumberFormatException x) {
+            try {
+                atual = Integer.parseInt(larguraAtual.getText().toString());
+            } catch (NumberFormatException y) {
+                return;
+            }
+        }
+        e.setText(String.valueOf(Math.max(320, Math.min(900, atual + passo))));
     }
 
     private void aviso(String s) {
