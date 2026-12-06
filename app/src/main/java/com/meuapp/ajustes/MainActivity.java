@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.media.MediaPlayer;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -39,10 +40,11 @@ public class MainActivity extends Activity {
     private final Handler tela = new Handler(Looper.getMainLooper());
     private final List<View> controles = new ArrayList<>();
     static final int DESTAQUE = 0xFFE53935; // cor do app
-    static final int FUNDO = 0xFF120B0C, CARTAO = 0xFF221416, BOTAO = 0xFF3D2023;
+    static final int FUNDO = 0xFF0F0F14, CARTAO = 0xFF1C1C26, BOTAO = 0xFF2D2D3D;
 
     private LinearLayout raiz, listaJogos;
     private TextView status, log;
+    private MediaPlayer musica;
     private SharedPreferences prefs;
 
     private final Shizuku.OnBinderReceivedListener ligou = this::aoConectar;
@@ -77,6 +79,16 @@ public class MainActivity extends Activity {
         topo.setTypeface(Typeface.DEFAULT_BOLD);
         status = texto("", 14);
         raiz.addView(criarBotao("Conectar ao Shizuku", this::pedirPermissao));
+
+        raiz.addView(criarBotao("Música: ligar/desligar", () -> {
+            boolean ligada = !prefs.getBoolean("musica", true);
+            prefs.edit().putBoolean("musica", ligada).apply();
+            if (ligada) {
+                tocarMusica();
+            } else {
+                pausarMusica();
+            }
+        }));
 
         LinearLayout abas = linha();
         base.addView(abas);
@@ -187,9 +199,33 @@ public class MainActivity extends Activity {
         atualizarStatus();
     }
 
+    // Toca res/raw/musica.mp3 só enquanto o app está na tela
+    private void tocarMusica() {
+        if (!prefs.getBoolean("musica", true)) return;
+        if (musica == null) {
+            int id = getResources().getIdentifier("musica", "raw", getPackageName());
+            if (id == 0) return; // arquivo ainda não enviado
+            musica = MediaPlayer.create(this, id);
+            if (musica == null) return;
+            musica.setLooping(true);
+        }
+        musica.start();
+    }
+
+    private void pausarMusica() {
+        if (musica != null && musica.isPlaying()) musica.pause();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        pausarMusica();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        tocarMusica();
         String voltar = prefs.getString("restaurar", null);
         if (voltar != null && pronto()) {
             prefs.edit().remove("restaurar").apply();
@@ -200,6 +236,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (musica != null) {
+            musica.release();
+            musica = null;
+        }
         Shizuku.removeBinderReceivedListener(ligou);
         Shizuku.removeBinderDeadListener(caiu);
         Shizuku.removeRequestPermissionResultListener(resposta);
