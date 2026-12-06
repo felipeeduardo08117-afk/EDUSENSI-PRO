@@ -46,6 +46,8 @@ public class MainActivity extends Activity {
     private LinearLayout raiz, listaJogos;
     private TextView status, log, larguraAtual;
     private Button conectar;
+    private int satPct = 130;
+    private final List<Button> botoesDown = new ArrayList<>();
     private SeekBar barraLargura;
     private TextView novoValor;
     private int alvoLargura = 630;
@@ -213,8 +215,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams ls = new LinearLayout.LayoutParams(-1, -2);
         ls.setMargins(6, 12, 6, 8);
         raiz.addView(seg, ls);
-        String[] nh = {"Auto", "60 Hz", "90 Hz", "120 Hz"};
-        int[] vh = {0, 60, 90, 120};
+        String[] nh = {"60 Hz", "90 Hz", "120 Hz", "Máximo"};
+        int[] vh = {60, 90, 120, 999};
         for (int i = 0; i < nh.length; i++) {
             final int hzv = vh[i];
             Button bh = criarBotao(nh[i], () -> forcarHz(hzv));
@@ -224,17 +226,42 @@ public class MainActivity extends Activity {
             lh.setMargins(4, 4, 4, 4);
             seg.addView(bh, lh);
             botoesHz.add(bh);
-            controles.add(bh);
+            if ((hzv == 90 || hzv == 120) && !aceitaTaxa(hzv)) {
+                bh.setEnabled(false);
+                bh.setAlpha(0.35f);
+            } else {
+                controles.add(bh);
+            }
         }
         marcarHz();
-        TextView infoHz = texto("Telas aceitas: " + taxasDaTela() + ". Auto volta ao padrão.", 12);
+        TextView infoHz = texto("Seu celular aceita: " + taxasDaTela() + ". 60 = padrão. 120 = adaptável (sobe e desce). Máximo = trava no mais alto.", 12);
         infoHz.setTextColor(0xFF8A8A99);
 
-        cartao(pagina[0], "Saturação");
+        cartao(pagina[0], "Saturação (reduzir)");
         barra(0, 100, 100, " %", v -> rodar("cmd color_display set-saturation " + v));
         texto("100% é o normal. Sem root só dá para reduzir.", 12);
         raiz.addView(criarBotao("Abrir configurações de tela",
                 () -> startActivity(new Intent(Settings.ACTION_DISPLAY_SETTINGS))));
+
+        cartao(pagina[0], "Saturação turbo");
+        TextView avisoSat = texto("Aumenta as cores da tela toda, não só do jogo. Experimental: o aparelho pode recusar. Dura até reiniciar.", 12);
+        avisoSat.setTextColor(0xFF8A8A99);
+        barra(100, 200, satPct, " %", v -> satPct = v);
+        LinearLayout satLinha = linha();
+        raiz.addView(satLinha);
+        Button satShizuku = criarBotao("Shizuku", () -> saturar(false, satPct));
+        Button satRoot = criarBotao("Root", () -> saturar(true, satPct));
+        pintar(satShizuku, DESTAQUE);
+        for (Button bt : new Button[]{satShizuku, satRoot}) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            p.setMargins(6, 8, 6, 8);
+            satLinha.addView(bt, p);
+            controles.add(bt);
+        }
+        botao("Voltar ao normal", () -> {
+            saturar(false, 100);
+            saturar(true, 100);
+        });
 
         cartao(pagina[1], "Atraso do manter pressionado");
         grade(new String[]{"0,3 s", "0,5 s"}, new int[]{300, 500}, this::atraso);
@@ -266,6 +293,30 @@ public class MainActivity extends Activity {
             if (FpsService.ligado) ligarFps();
         });
         texto("Arraste o contador com o dedo para qualquer lugar da tela.", 12);
+
+        cartao(pagina[2], "Resolução do jogo (gráficos)");
+        TextView avisoDown = texto("Deixa a imagem do jogo mais pixelada ao abrir (Jogar ou Turbo). Não mexe em DPI, largura mínima nem na tela. Alguns jogos ignoram.", 12);
+        avisoDown.setTextColor(0xFF8A8A99);
+        LinearLayout segD = linha();
+        pintar(segD, FUNDO);
+        segD.setPadding(8, 8, 8, 8);
+        LinearLayout.LayoutParams lsd = new LinearLayout.LayoutParams(-1, -2);
+        lsd.setMargins(6, 12, 6, 8);
+        raiz.addView(segD, lsd);
+        int[] vd = {100, 80, 70, 60, 50, 40, 30};
+        for (int i = 0; i < vd.length; i++) {
+            final int pct = vd[i];
+            Button bd = criarBotao(pct == 100 ? "Normal" : pct + "%", () -> escolherDown(pct));
+            bd.setTextSize(11);
+            bd.setPadding(0, 0, 0, 0);
+            bd.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams ld = new LinearLayout.LayoutParams(0, -2, 1);
+            ld.setMargins(2, 4, 2, 4);
+            segD.addView(bd, ld);
+            botoesDown.add(bd);
+            controles.add(bd);
+        }
+        marcarDown();
 
         cartao(pagina[2], "Desempenho");
         TextView d1 = texto("Ligue o que quiser. Cada opção pode ser desligada depois.", 12);
@@ -650,11 +701,34 @@ public class MainActivity extends Activity {
         return taxas + " Hz";
     }
 
+    private int taxaMaxima() {
+        int max = 60;
+        for (Display.Mode m : getWindowManager().getDefaultDisplay().getSupportedModes()) {
+            max = Math.max(max, Math.round(m.getRefreshRate()));
+        }
+        return max;
+    }
+
+    private boolean aceitaTaxa(int hz) {
+        for (Display.Mode m : getWindowManager().getDefaultDisplay().getSupportedModes()) {
+            if (Math.abs(Math.round(m.getRefreshRate()) - hz) <= 2) return true;
+        }
+        return false;
+    }
+
+    // 60 = padrão do celular, 90 = só se existir, 120 = adaptável, 999 = máximo (trava no mais alto)
     private String comandoHz(int hz) {
-        int modo = hz >= 120 ? 2 : (hz > 60 ? 1 : 0);
-        return "settings put secure refresh_rate_mode " + modo
-                + "; settings put system peak_refresh_rate " + hz + ".0"
-                + "; settings put system min_refresh_rate " + hz + ".0; ";
+        String modo = "settings put secure refresh_rate_mode ";
+        String pico = "settings put system peak_refresh_rate ";
+        String minimo = "settings put system min_refresh_rate ";
+        if (hz == 999) {
+            int max = taxaMaxima();
+            return modo + "2; " + pico + max + ".0; " + minimo + max + ".0; ";
+        }
+        if (hz == 120) return modo + "1; " + pico + "120.0; " + minimo + "60.0; ";
+        if (hz == 90) return modo + "1; " + pico + "90.0; " + minimo + "90.0; ";
+        // padrão: também limpa valores que sobraram de testes antigos
+        return modo + "0; settings delete system peak_refresh_rate; settings delete system min_refresh_rate; ";
     }
 
     // Guarda o modo original do aparelho antes da primeira mudança
@@ -667,7 +741,7 @@ public class MainActivity extends Activity {
 
     private void marcarHz() {
         int atual = prefs.getInt("hz", -1);
-        int[] valores = {0, 60, 90, 120};
+        int[] valores = {60, 90, 120, 999};
         for (int i = 0; i < botoesHz.size(); i++) {
             pintar(botoesHz.get(i), valores[i] == atual ? DESTAQUE : 0x00000000);
         }
@@ -675,15 +749,14 @@ public class MainActivity extends Activity {
 
     private void forcarHz(int hz) {
         if (!pronto()) return;
-        if (hz == 0) {
-            restaurarHz();
-            return;
-        }
         prefs.edit().putInt("hz", hz).apply();
         marcarHz();
         fila.execute(() -> {
             guardarModoOriginal();
-            String saida = executar(comandoHz(hz) + "echo Taxa pedida: " + hz + " Hz");
+            String saida = executar(comandoHz(hz)
+                    + "echo modo: $(settings get secure refresh_rate_mode)"
+                    + " min: $(settings get system min_refresh_rate)"
+                    + " pico: $(settings get system peak_refresh_rate)");
             tela.post(() -> log.setText(saida));
         });
     }
@@ -771,7 +844,8 @@ public class MainActivity extends Activity {
             aviso("Jogo não encontrado");
             return;
         }
-        String down = prefs.getString("down_" + pacote, "");
+        String propria = prefs.getString("down_" + pacote, "");
+        String down = propria.isEmpty() ? prefs.getString("down_global", "") : propria;
         fila.execute(() -> {
             StringBuilder cmd = new StringBuilder();
             if (turbo || !down.isEmpty()) {
@@ -791,7 +865,7 @@ public class MainActivity extends Activity {
                 if (down.isEmpty()) {
                     cmd.append("device_config delete game_overlay ").append(pacote).append("; ");
                 }
-                int hz = prefs.getInt("hz", 120);
+                int hz = prefs.getInt("hz", 999);
                 if (hz > 0) {
                     guardarModoOriginal();
                     cmd.append(comandoHz(hz));
@@ -971,6 +1045,59 @@ public class MainActivity extends Activity {
         opcoes.add(sw);
         ligarCmds.put(chave, ligar);
         controles.add(sw);
+    }
+
+    private void marcarDown() {
+        String atual = prefs.getString("down_global", "");
+        int[] vd = {100, 80, 70, 60, 50, 40, 30};
+        for (int i = 0; i < botoesDown.size(); i++) {
+            boolean marcado = vd[i] == 100 ? atual.isEmpty()
+                    : atual.equals(String.format(Locale.US, "%.2f", vd[i] / 100f));
+            pintar(botoesDown.get(i), marcado ? DESTAQUE : 0x00000000);
+        }
+    }
+
+    private void escolherDown(int pct) {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        if (!temModoJogo()) return;
+        if (pct == 100) {
+            prefs.edit().remove("down_global").apply();
+            StringBuilder cmd = new StringBuilder();
+            for (String pacote : jogos()) {
+                cmd.append("device_config delete game_overlay ").append(pacote)
+                        .append("; cmd game reset ").append(pacote).append("; ");
+            }
+            if (cmd.length() > 0) rodar(cmd.toString());
+        } else {
+            prefs.edit().putString("down_global", String.format(Locale.US, "%.2f", pct / 100f)).apply();
+            aviso("Vale na próxima vez que abrir o jogo pelo app");
+        }
+        marcarDown();
+    }
+
+    // Saturação acima do normal pelo SurfaceFlinger; só funciona se o sistema aceitar
+    private void saturar(boolean root, int pct) {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        String valor = String.format(Locale.US, "%.2f", pct / 100f);
+        String base = "service call SurfaceFlinger 1022 f " + valor;
+        String cmd = root ? "su -c '" + base + "'" : base;
+        fila.execute(() -> {
+            String saida = executar(cmd);
+            boolean aceito = saida.contains("Parcel(00000000");
+            String msg = aceito
+                    ? "Pedido aceito (" + valor + "). Olhe a tela: se não mudou, o aparelho ignorou."
+                    : "O sistema recusou" + (root ? " (sem root neste aparelho?)" : " pelo Shizuku");
+            tela.post(() -> {
+                log.setText("> " + cmd + "\n" + saida + "\n" + msg);
+                aviso(msg);
+            });
+        });
     }
 
     private LinearLayout ladrilho(String rotulo, TextView valor, int cor) {
