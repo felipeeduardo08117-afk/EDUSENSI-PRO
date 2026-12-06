@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
         }
 
         cartao(pagina[0], "Taxa de atualização");
-        grade(new String[]{"60 Hz", "90 Hz", "120 Hz"}, new int[]{60, 90, 120}, this::forcarHz);
+        grade(new String[]{"Auto", "60 Hz", "90 Hz", "120 Hz"}, new int[]{0, 60, 90, 120}, this::forcarHz);
         botao("Restaurar taxa de atualização", this::restaurarHz);
         texto("Sua tela informa: " + taxasDaTela() + ". O sistema ainda pode baixar a taxa por calor ou bateria.", 12);
 
@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
                 "for p in $(pm list packages -3 | cut -d: -f2); do pm unsuspend $p >/dev/null; done; echo Apps reativados"));
 
         cartao(pagina[4], "Máximo desempenho");
-        texto("Na aba Jogos, toque no jogo e escolha Turbo. Ele usa a taxa escolhida na aba Tela (padrão 120 Hz).", 12);
+        texto("Na aba Jogos, toque no jogo e escolha Turbo. Ele libera o limite de 60 FPS do Android 15+ e usa a taxa da aba Tela (padrão 120 Hz; Auto não mexe).", 12);
         botao("Compilar meus jogos (demora, faça 1 vez)", this::compilarJogos);
 
         cartao(paginas, "Resultado dos comandos");
@@ -466,6 +466,10 @@ public class MainActivity extends Activity {
 
     private void forcarHz(int hz) {
         if (!pronto()) return;
+        if (hz == 0) {
+            restaurarHz();
+            return;
+        }
         prefs.edit().putInt("hz", hz).apply();
         fila.execute(() -> {
             guardarModoOriginal();
@@ -478,7 +482,7 @@ public class MainActivity extends Activity {
         String original = prefs.getString("modo_original", "");
         String modo = original.matches("\\d+")
                 ? "settings put secure refresh_rate_mode " + original + "; " : "";
-        prefs.edit().remove("hz").remove("modo_original").apply();
+        prefs.edit().putInt("hz", 0).remove("modo_original").apply();
         rodar(modo + "settings delete system peak_refresh_rate; settings delete system min_refresh_rate");
     }
 
@@ -558,12 +562,18 @@ public class MainActivity extends Activity {
         fila.execute(() -> {
             StringBuilder cmd = new StringBuilder();
             String voltar = null;
-            if (res < 100) {
+            if (turbo || res < 100) {
                 cmd.append("am force-stop ").append(pacote).append("; ");
             }
             if (turbo) {
-                guardarModoOriginal();
-                cmd.append(comandoHz(prefs.getInt("hz", 120)))
+                int hz = prefs.getInt("hz", 120);
+                if (hz > 0) {
+                    guardarModoOriginal();
+                    cmd.append(comandoHz(hz));
+                }
+                // tira limites de FPS: padrão de 60 do Android 15+ e ajustes por jogo
+                cmd.append("setprop debug.graphics.game_default_frame_rate.disabled true; ")
+                        .append("device_config delete game_overlay ").append(pacote).append("; ")
                         .append("cmd power set-mode 0; am kill-all; ")
                         .append("am set-standby-bucket ").append(pacote).append(" active; ")
                         .append("dumpsys deviceidle whitelist +").append(pacote).append("; ");
