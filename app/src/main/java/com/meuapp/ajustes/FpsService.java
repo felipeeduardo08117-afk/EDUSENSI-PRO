@@ -118,7 +118,7 @@ public class FpsService extends Service {
             antes = quadros;
             tempoAntes = agora;
             try {
-                Thread.sleep(2000);
+                Thread.sleep(prefs.getInt("fps_intervalo", 500));
             } catch (InterruptedException e) {
                 break;
             }
