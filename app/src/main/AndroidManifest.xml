@@ -11,6 +11,7 @@
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
     <application
+        android:icon="@drawable/icone"
         android:name=".Relator"
         android:label="Edusensi Pro"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
@@ -39,8 +40,4 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
-    <application
-        android:icon="@drawable/icone"
-        android:name=".Relator"
-
 </manifest>
