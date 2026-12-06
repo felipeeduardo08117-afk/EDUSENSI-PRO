@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
     static final int DESTAQUE = 0xFFE53935; // cor do app
     static final int FUNDO = 0xFF0F0F14, CARTAO = 0xFF1C1C26, BOTAO = 0xFF2D2D3D;
 
-    private LinearLayout raiz, listaJogos, devCard;
+    private LinearLayout raiz, listaJogos;
     private TextView status, log, larguraAtual;
     private Button conectar;
     private int satPct = 130;
@@ -334,26 +334,6 @@ public class MainActivity extends Activity {
         TextView d3 = texto("Ao fechar o Edusensi (tirar dos recentes), tudo isso volta ao original sozinho.", 12);
         d3.setTextColor(0xFF8A8A99);
 
-        cartao(pagina[2], "Modo desenvolvedor");
-        devCard = raiz;
-        devCard.setVisibility(View.GONE);
-        TextView dd = texto("Aparece só porque as Opções do desenvolvedor estão ativas neste aparelho. Tudo volta ao original ao fechar o Edusensi.", 12);
-        dd.setTextColor(0xFF8A8A99);
-        opcao("Sem desfoque nas janelas", "Desliga o efeito de blur do sistema (menos carga na GPU).", "blur",
-                "settings put global disable_window_blurs 1",
-                "settings put global disable_window_blurs 0");
-        opcao("Parar registro de atividades", "Para o sistema de anotar cada abertura de app.", "logativ",
-                "settings put global activity_starts_logging_enabled 0",
-                "settings put global activity_starts_logging_enabled 1");
-        opcao("Parar rastreio de loops (looper)", "Desliga a medição interna de tempo dos processos.", "looper",
-                "cmd looper_stats disable",
-                "cmd looper_stats enable");
-        opcao("Sem buscas Wi-Fi/Bluetooth em segundo plano", "Para o aparelho de procurar redes e dispositivos sozinho.", "scan",
-                "[ -z \"$(getprop debug.edu.ws)\" ] && setprop debug.edu.ws \"$(settings get global wifi_scan_always_enabled)\"; "
-                + "[ -z \"$(getprop debug.edu.bs)\" ] && setprop debug.edu.bs \"$(settings get global ble_scan_always_enabled)\"; "
-                + "settings put global wifi_scan_always_enabled 0; settings put global ble_scan_always_enabled 0",
-                LimpezaService.SCAN_VOLTA);
-
 
         cartao(pagina[3], "Limpeza");
         botao("Limpar cache de todos os apps",
@@ -425,10 +405,15 @@ public class MainActivity extends Activity {
         for (View v : controles) v.setEnabled(ok);
         if (ok) {
             lerLargura();
-            fila.execute(() -> {
-                boolean dev = executar("settings get global development_settings_enabled").trim().startsWith("1");
-                tela.post(() -> devCard.setVisibility(dev ? View.VISIBLE : View.GONE));
-            });
+            if (!prefs.getBoolean("limpou_v24", false)) {
+                final boolean estavaScan = prefs.getBoolean("opt_scan", false);
+                prefs.edit().putBoolean("limpou_v24", true).putBoolean("opt_blur", false)
+                        .putBoolean("opt_logativ", false).putBoolean("opt_looper", false)
+                        .putBoolean("opt_scan", false).apply();
+                fila.execute(() -> executar("settings put global disable_window_blurs 0; "
+                        + "settings put global activity_starts_logging_enabled 1; "
+                        + "cmd looper_stats enable; " + (estavaScan ? LimpezaService.SCAN_VOLTA : "")));
+            }
             if (!prefs.getBoolean("limpou_v23", false)) {
                 prefs.edit().putBoolean("limpou_v23", true).apply();
                 fila.execute(() -> executar("cmd power set-fixed-performance-mode-enabled false"));
