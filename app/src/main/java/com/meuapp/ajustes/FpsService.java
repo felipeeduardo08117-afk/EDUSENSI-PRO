@@ -151,7 +151,11 @@ public class FpsService extends Service {
         }
     }
 
+    private String ultimo = "";
+
     private void postar(String t) {
+        if (t.equals(ultimo)) return;
+        ultimo = t;
         tela.post(() -> {
             if (contador != null) contador.setText(t);
         });
@@ -163,9 +167,9 @@ public class FpsService extends Service {
         Process p = null;
         int paradas = 0;
         try {
-            p = MainActivity.abrirProcesso("n=0; while [ $n -lt 20000 ]; do "
-                    + "dumpsys SurfaceFlinger --latency '" + nome + "' 2>/dev/null; "
-                    + "echo ==FIM==; n=$((n+1)); sleep 0.2; done");
+            p = MainActivity.abrirProcesso("n=0; while [ $n -lt 5000 ]; do "
+                    + "nice -n 19 dumpsys SurfaceFlinger --latency '" + nome + "' 2>/dev/null; "
+                    + "echo ==FIM==; n=$((n+1)); sleep 1; done");
             fluxo = p;
             java.io.BufferedReader r = new java.io.BufferedReader(
                     new java.io.InputStreamReader(p.getInputStream()));
@@ -180,7 +184,7 @@ public class FpsService extends Service {
                 bloco.setLength(0);
                 if (fps < 0) {
                     postar("FPS --");
-                    if (++paradas >= 8) break;
+                    if (++paradas >= 3) break;
                 } else {
                     paradas = 0;
                     postar("FPS " + fps);
