@@ -68,6 +68,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("config", MODE_PRIVATE);
+        startService(new Intent(this, LimpezaService.class));
 
         LinearLayout base = new LinearLayout(this);
         base.setOrientation(LinearLayout.VERTICAL);
@@ -324,28 +325,14 @@ public class MainActivity extends Activity {
         opcao("Reduzir animações de tela", "Desliga as animações do sistema.", "anim",
                 "settings put global window_animation_scale 0.0; settings put global transition_animation_scale 0.0; settings put global animator_duration_scale 0.0",
                 "settings put global window_animation_scale 1.0; settings put global transition_animation_scale 1.0; settings put global animator_duration_scale 1.0");
-        opcao("Renderização por GPU (Vulkan)", "Experimental. Vale para apps abertos depois.", "vulkan",
-                "setprop debug.hwui.renderer skiavk",
-                "setprop debug.hwui.renderer ''");
-        opcao("Forçar 2D pela GPU", "Experimental. Aceleração de hardware.", "gpu2d",
-                "setprop debug.sf.hw 1",
-                "setprop debug.sf.hw 0");
-        opcao("Desligar desfoque de janelas", "Menos carga gráfica na interface.", "blur",
-                "settings put global disable_window_blurs 1",
-                "settings put global disable_window_blurs 0");
         opcao("Modo desempenho", "Desliga economia de energia e bateria adaptável.", "energia",
                 "settings put global low_power 0; settings put global adaptive_battery_management_enabled 0; settings put system psm_switch 0",
                 "settings put global adaptive_battery_management_enabled 1");
-        opcao("Menos buscas em segundo plano", "Para o Wi-Fi e o Bluetooth de buscarem sem parar.", "scan",
-                "settings put global wifi_scan_always_enabled 0; settings put global ble_scan_always_enabled 0",
-                "settings put global wifi_scan_always_enabled 1; settings put global ble_scan_always_enabled 1");
-        opcao("Liberar limite térmico", "Cuidado: o celular pode esquentar mais.", "termico",
-                "cmd thermalservice override-status 0",
-                "cmd thermalservice reset");
-        botao("Desligar todas as opções", () -> {
-            for (Switch sw : opcoes) if (sw.isChecked()) sw.setChecked(false);
-        });
-        texto("Efeito varia conforme o aparelho. Alguns comandos podem não existir no seu.", 12);
+        TextView d2 = texto("Bateria sem restrição fica no menu de cada jogo (toque no jogo).", 12);
+        d2.setTextColor(0xFF8A8A99);
+        botao("Restaurar tudo ao original agora", this::restaurarTudoAgora);
+        TextView d3 = texto("Ao fechar o Edusensi (tirar dos recentes), tudo isso volta ao original sozinho.", 12);
+        d3.setTextColor(0xFF8A8A99);
 
         cartao(pagina[3], "Limpeza");
         botao("Limpar cache de todos os apps",
@@ -415,7 +402,14 @@ public class MainActivity extends Activity {
         status.setTextColor(ok ? 0xFF4ADE80 : 0xFFF87171);
         conectar.setVisibility(ok ? View.GONE : View.VISIBLE);
         for (View v : controles) v.setEnabled(ok);
-        if (ok) lerLargura();
+        if (ok) {
+            lerLargura();
+            if (!prefs.getBoolean("limpou_v18", false)) {
+                prefs.edit().putBoolean("limpou_v18", true).apply();
+                fila.execute(() -> executar("setprop debug.hwui.renderer ''; setprop debug.sf.hw 0; "
+                        + "settings put global disable_window_blurs 0; cmd thermalservice reset"));
+            }
+        }
     }
 
     static String executar(String cmd) {
@@ -634,7 +628,10 @@ public class MainActivity extends Activity {
 
     private void menuJogo(String pacote) {
         String down = prefs.getString("down_" + pacote, "");
-        String[] opcoes = {"Jogar", "Turbo: otimizar e jogar", "Downscale (" + (down.isEmpty() ? "normal" : down) + ")",
+        boolean bat = prefs.getBoolean("bat_" + pacote, false);
+        String[] opcoes = {"Jogar", "Turbo: otimizar e jogar",
+                "Downscale (" + (down.isEmpty() ? "normal" : down) + ")",
+                "Bateria sem restrição: " + (bat ? "LIGADA" : "desligada"),
                 "Restaurar jogo", "Remover da lista"};
         new AlertDialog.Builder(this)
                 .setTitle(nome(pacote))
@@ -642,8 +639,9 @@ public class MainActivity extends Activity {
                     if (n == 0) jogar(pacote, false);
                     if (n == 1) jogar(pacote, true);
                     if (n == 2) escolherDownscale(pacote);
-                    if (n == 3) restaurarJogo(pacote);
-                    if (n == 4) {
+                    if (n == 3) alternarBateria(pacote, !bat);
+                    if (n == 4) restaurarJogo(pacote);
+                    if (n == 5) {
                         Set<String> s = jogos();
                         s.remove(pacote);
                         prefs.edit().putStringSet("jogos", s).apply();
@@ -651,6 +649,43 @@ public class MainActivity extends Activity {
                     }
                 })
                 .show();
+    }
+
+    // Bateria "Sem restrição" no jogo; volta ao otimizado ao fechar o app ou desligar
+    static String comandoBateria(String pacote, boolean ligar) {
+        String modo = ligar ? "allow" : "default";
+        return "cmd appops set " + pacote + " RUN_ANY_IN_BACKGROUND " + modo
+                + "; cmd appops set " + pacote + " RUN_IN_BACKGROUND " + modo
+                + "; dumpsys deviceidle whitelist " + (ligar ? "+" : "-") + pacote + "; ";
+    }
+
+    private void marcarBateria(String pacote, boolean ativo) {
+        Set<String> ativos = new HashSet<>(prefs.getStringSet("bat_ativos", new HashSet<>()));
+        if (ativo) ativos.add(pacote); else ativos.remove(pacote);
+        prefs.edit().putStringSet("bat_ativos", ativos).apply();
+    }
+
+    private void alternarBateria(String pacote, boolean ligar) {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        prefs.edit().putBoolean("bat_" + pacote, ligar).apply();
+        marcarBateria(pacote, ligar);
+        rodar(comandoBateria(pacote, ligar));
+        aviso(ligar ? "Sem restrição ligada. Volta ao otimizado ao fechar o Edusensi."
+                : "Voltou ao otimizado");
+    }
+
+    private void restaurarTudoAgora() {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        for (Switch sw : opcoes) sw.setChecked(false);
+        rodar(LimpezaService.restaurar(prefs, false));
+        marcarHz();
+        marcarDown();
     }
 
     // Reduz só a imagem do jogo, sem mexer na tela do celular
@@ -696,7 +731,6 @@ public class MainActivity extends Activity {
                 + "; cmd game mode performance " + pacote
                 + "; sleep 1; am compat enable DOWNSCALED " + pacote
                 + "; am compat enable DOWNSCALE_" + pct + " " + pacote
-                + "; am force-stop " + pacote
                 + "; echo ---; cmd game list-modes " + pacote + "; ";
     }
 
@@ -831,7 +865,7 @@ public class MainActivity extends Activity {
     }
 
     private void restaurarJogo(String pacote) {
-        prefs.edit().remove("down_" + pacote).apply();
+        prefs.edit().remove("down_" + pacote).remove("down_ok_" + pacote).apply();
         if (temModoJogo()) {
             rodar("device_config delete game_overlay " + pacote
                     + "; am compat reset-all " + pacote
@@ -853,14 +887,17 @@ public class MainActivity extends Activity {
         }
         String propria = prefs.getString("down_" + pacote, "");
         String down = propria.isEmpty() ? prefs.getString("down_global", "") : propria;
+        String jaAplicado = prefs.getString("down_ok_" + pacote, "");
+        boolean bat = prefs.getBoolean("bat_" + pacote, false);
         fila.execute(() -> {
             StringBuilder cmd = new StringBuilder();
-            if (turbo || !down.isEmpty()) {
+            // Só o Turbo reinicia o jogo; o Jogar aplica por cima do que está aberto
+            if (turbo) {
                 cmd.append("am force-stop ").append(pacote).append("; ");
             }
-            // reaplica o que você escolheu, mesmo sem Turbo
-            int hzSalvo = prefs.getInt("hz", 0);
-            if (!turbo && hzSalvo > 0) {
+            int hzSalvo = prefs.getInt("hz", turbo ? 999 : 0);
+            if (hzSalvo > 0) {
+                guardarModoOriginal();
                 cmd.append(comandoHz(hzSalvo));
             }
             for (Map.Entry<String, String> en : ligarCmds.entrySet()) {
@@ -868,34 +905,28 @@ public class MainActivity extends Activity {
                     cmd.append(en.getValue()).append("; ");
                 }
             }
+            if (bat) cmd.append(comandoBateria(pacote, true));
             if (turbo) {
-                if (down.isEmpty()) {
-                    cmd.append("device_config delete game_overlay ").append(pacote).append("; ");
-                }
-                int hz = prefs.getInt("hz", 999);
-                if (hz > 0) {
-                    guardarModoOriginal();
-                    cmd.append(comandoHz(hz));
-                }
-                // tira limites de FPS: padrão de 60 do Android 15+ e ajustes por jogo
                 cmd.append("setprop debug.graphics.game_default_frame_rate.disabled true; ")
                         .append("cmd power set-mode 0; am kill-all; ")
-                        .append("am set-standby-bucket ").append(pacote).append(" active; ")
-                        .append("dumpsys deviceidle whitelist +").append(pacote).append("; ");
+                        .append("am set-standby-bucket ").append(pacote).append(" active; ");
                 if (Build.VERSION.SDK_INT >= 31) {
                     cmd.append("cmd game mode performance ").append(pacote).append("; ");
                 }
             }
-            if (!down.isEmpty() && Build.VERSION.SDK_INT >= 31) {
-                cmd.append(comandoDownscale(pacote, down));
-            }
+            // Mudar o downscale reinicia o app (é o Android que faz); se já está igual, não mexe
+            boolean mudaDown = !down.isEmpty() && Build.VERSION.SDK_INT >= 31
+                    && (turbo || !down.equals(jaAplicado));
+            if (mudaDown) cmd.append(comandoDownscale(pacote, down));
             String saida = cmd.length() == 0 ? "" : executar(cmd.toString());
-            tela.postDelayed(() -> {
+            tela.post(() -> {
+                if (mudaDown) prefs.edit().putString("down_ok_" + pacote, down).apply();
+                if (bat) marcarBateria(pacote, true);
                 log.setText(saida);
                 startActivity(i);
-                // o contador se reajusta ao jogo que abriu
-                if (FpsService.ligado) tela.postDelayed(this::ligarFps, 2500);
-            }, 100);
+                // depois do Turbo o jogo é novo, então o contador se reajusta
+                if (turbo && FpsService.ligado) tela.postDelayed(this::ligarFps, 2500);
+            });
         });
     }
 
@@ -1074,6 +1105,7 @@ public class MainActivity extends Activity {
             prefs.edit().remove("down_global").apply();
             StringBuilder cmd = new StringBuilder();
             for (String pacote : jogos()) {
+                prefs.edit().remove("down_ok_" + pacote).apply();
                 cmd.append("device_config delete game_overlay ").append(pacote)
                         .append("; am compat reset-all ").append(pacote).append("; ");
             }
