@@ -38,8 +38,8 @@ public class MainActivity extends Activity {
     private final ExecutorService fila = Executors.newSingleThreadExecutor();
     private final Handler tela = new Handler(Looper.getMainLooper());
     private final List<View> controles = new ArrayList<>();
-    static final int DESTAQUE = 0xFF8B5CF6; // cor do app
-    static final int FUNDO = 0xFF0F0F14, CARTAO = 0xFF1C1C26, BOTAO = 0xFF2D2D3D;
+    static final int DESTAQUE = 0xFFE53935; // cor do app
+    static final int FUNDO = 0xFF120B0C, CARTAO = 0xFF221416, BOTAO = 0xFF3D2023;
 
     private LinearLayout raiz, listaJogos;
     private TextView status, log;
@@ -150,9 +150,6 @@ public class MainActivity extends Activity {
 
         cartao(pagina[3], "Contador de FPS");
         botao("Ligar contador", this::ligarFps);
-        texto("Velocidade de atualização", 12);
-        grade(new String[]{"Rápida 0,3s", "Média 0,5s", "Leve 2s"}, new int[]{300, 500, 2000},
-                v -> prefs.edit().putInt("fps_intervalo", v).apply());
         raiz.addView(criarBotao("Desligar contador",
                 () -> stopService(new Intent(this, FpsService.class))));
         texto("Tamanho", 14);
