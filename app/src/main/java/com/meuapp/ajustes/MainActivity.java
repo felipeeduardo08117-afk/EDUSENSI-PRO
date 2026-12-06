@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     private Button conectar;
     private int satPct = 130;
     private final List<Button> botoesDown = new ArrayList<>();
+    private final List<Button> botoesFiltro = new ArrayList<>();
     private SeekBar barraLargura;
     private TextView novoValor;
     private int alvoLargura = 630;
@@ -333,6 +334,35 @@ public class MainActivity extends Activity {
         botao("Restaurar tudo ao original agora", this::restaurarTudoAgora);
         TextView d3 = texto("Ao fechar o Edusensi (tirar dos recentes), tudo isso volta ao original sozinho.", 12);
         d3.setTextColor(0xFF8A8A99);
+
+        cartao(pagina[2], "Filtro de cores");
+        TextView avisoFiltro = texto("Funciona em vários aparelhos (Samsung, Motorola, Xiaomi e outros). Não é o modo Vívido da Samsung: esse depende do aparelho.", 12);
+        avisoFiltro.setTextColor(0xFF8A8A99);
+        String[] nf = {"Nenhum", "Quente", "Cinza", "Invertido", "Realce 1", "Realce 2", "Realce 3"};
+        for (int linhaF = 0; linhaF < 2; linhaF++) {
+            LinearLayout segF = linha();
+            pintar(segF, FUNDO);
+            segF.setPadding(8, 8, 8, 8);
+            LinearLayout.LayoutParams lf = new LinearLayout.LayoutParams(-1, -2);
+            lf.setMargins(6, 8, 6, 8);
+            raiz.addView(segF, lf);
+            int inicioF = linhaF == 0 ? 0 : 4;
+            int fimF = linhaF == 0 ? 4 : nf.length;
+            for (int k = inicioF; k < fimF; k++) {
+                final int codigoF = k;
+                Button bf = criarBotao(nf[k], () -> aplicarFiltro(codigoF));
+                bf.setTextSize(12);
+                bf.setPadding(0, 0, 0, 0);
+                LinearLayout.LayoutParams lbf = new LinearLayout.LayoutParams(0, -2, 1);
+                lbf.setMargins(4, 4, 4, 4);
+                segF.addView(bf, lbf);
+                botoesFiltro.add(bf);
+                controles.add(bf);
+            }
+        }
+        marcarFiltro();
+        TextView notaFiltro = texto("Realce 1, 2 e 3 usam a correção de cor da acessibilidade e mudam os tons. Teste e veja qual agrada.", 12);
+        notaFiltro.setTextColor(0xFF8A8A99);
 
         cartao(pagina[3], "Limpeza");
         botao("Limpar cache de todos os apps",
@@ -1083,6 +1113,42 @@ public class MainActivity extends Activity {
         opcoes.add(sw);
         ligarCmds.put(chave, ligar);
         controles.add(sw);
+    }
+
+    private void marcarFiltro() {
+        int atual = prefs.getInt("filtro", 0);
+        for (int i = 0; i < botoesFiltro.size(); i++) {
+            pintar(botoesFiltro.get(i), i == atual ? DESTAQUE : 0x00000000);
+        }
+    }
+
+    // 0 nenhum, 1 quente, 2 cinza, 3 invertido, 4 a 6 realce de cor
+    private void aplicarFiltro(int codigo) {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        String cmd = LimpezaService.FILTRO_OFF;
+        String dalt = "settings put secure accessibility_display_daltonizer_enabled 1; "
+                + "settings put secure accessibility_display_daltonizer ";
+        if (codigo == 1) {
+            cmd += "settings put secure night_display_color_temperature 3400; "
+                    + "settings put secure night_display_activated 1; "
+                    + "settings put system blue_light_filter 1; ";
+        } else if (codigo == 2) {
+            cmd += dalt + "0; ";
+        } else if (codigo == 3) {
+            cmd += "settings put secure accessibility_display_inversion_enabled 1; ";
+        } else if (codigo == 4) {
+            cmd += dalt + "11; ";
+        } else if (codigo == 5) {
+            cmd += dalt + "12; ";
+        } else if (codigo == 6) {
+            cmd += dalt + "13; ";
+        }
+        prefs.edit().putInt("filtro", codigo).apply();
+        marcarFiltro();
+        rodar(cmd);
     }
 
     private void marcarDown() {
