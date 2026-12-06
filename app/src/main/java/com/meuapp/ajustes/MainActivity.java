@@ -128,11 +128,11 @@ public class MainActivity extends Activity {
         });
         pintar(aplicar, DESTAQUE);
         Button voltarLargura = criarBotao("Restaurar", this::restaurarLargura);
-        for (Button b : new Button[]{aplicar, voltarLargura}) {
+        for (Button bt : new Button[]{aplicar, voltarLargura}) {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
             p.setMargins(6, 8, 6, 8);
-            acoes.addView(b, p);
-            controles.add(b);
+            acoes.addView(bt, p);
+            controles.add(bt);
         }
         texto("Número maior deixa tudo menor.", 12).setGravity(Gravity.CENTER);
 
@@ -140,10 +140,10 @@ public class MainActivity extends Activity {
         grade(new String[]{"Auto", "60 Hz", "90 Hz", "120 Hz"}, new int[]{0, 60, 90, 120}, this::forcarHz);
         LinearLayout linhaHz = (LinearLayout) raiz.getChildAt(raiz.getChildCount() - 1);
         for (int i = 0; i < linhaHz.getChildCount(); i++) {
-            Button b = (Button) linhaHz.getChildAt(i);
-            b.setTextSize(12);
-            b.setPadding(0, 0, 0, 0);
-            botoesHz.add(b);
+            Button bh = (Button) linhaHz.getChildAt(i);
+            bh.setTextSize(12);
+            bh.setPadding(0, 0, 0, 0);
+            botoesHz.add(bh);
         }
         marcarHz();
         texto("Sua tela: " + taxasDaTela() + ". Auto volta ao padrão.", 12).setGravity(Gravity.CENTER);
