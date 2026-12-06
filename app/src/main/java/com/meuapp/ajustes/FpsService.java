@@ -107,46 +107,89 @@ public class FpsService extends Service {
         return nome.replaceAll("#\\d+$", "");
     }
 
-    // Lê só os horários de tela da camada do jogo (leve). Se isso não funcionar neste
-    // aparelho, usa as estatísticas do SurfaceFlinger (mais pesado, mas serve em qualquer um).
+    private volatile Process fluxo;
+
+    // Acha a camada do jogo e abre UM processo que fica lendo os quadros mostrados
+    // (bem mais leve do que abrir um processo novo a cada leitura).
+    // Conta quadros que o jogo entregou à tela, não a taxa de Hz.
     private void medir() {
-        String camada = null;
-        long ultimaBusca = 0;
-        int invalidas = 0;
-        boolean jaFuncionou = false, bruto = false;
+        int falhas = 0;
+        boolean jaFuncionou = false;
         while (rodando) {
-            long agora = SystemClock.elapsedRealtime();
-            if (camada == null && agora - ultimaBusca > 2000) {
-                camada = acharCamada();
-                ultimaBusca = agora;
-            }
-            String texto = "FPS --";
+            String camada = acharCamada();
+            String alvo = null;
             if (camada != null) {
-                String alvo = bruto ? camada : tirarId(camada);
-                int fps = calcular(comando("dumpsys SurfaceFlinger --latency '" + alvo + "'"));
-                if (fps < 0) {
-                    invalidas++;
-                    bruto = !bruto;
-                    if (invalidas % 2 == 0) camada = null;
-                    if (!jaFuncionou && invalidas >= 10) {
-                        medirPelasEstatisticas();
-                        return;
+                for (String nome : new String[]{tirarId(camada), camada}) {
+                    if (calcular(comando("dumpsys SurfaceFlinger --latency '" + nome + "'")) >= 0) {
+                        alvo = nome;
+                        break;
                     }
-                } else {
-                    jaFuncionou = true;
-                    invalidas = 0;
-                    texto = "FPS " + fps;
                 }
             }
-            final String t = texto;
-            tela.post(() -> {
-                if (contador != null) contador.setText(t);
-            });
-            try {
-                Thread.sleep(300);
-            } catch (InterruptedException e) {
-                return;
+            if (alvo == null) {
+                falhas++;
+                postar("FPS --");
+                if (!jaFuncionou && falhas >= 4) {
+                    medirPelasEstatisticas();
+                    return;
+                }
+                if (!dormir(800)) return;
+                continue;
             }
+            jaFuncionou = true;
+            falhas = 0;
+            lerFluxo(alvo);
+        }
+    }
+
+    private boolean dormir(long ms) {
+        try {
+            Thread.sleep(ms);
+            return true;
+        } catch (InterruptedException e) {
+            return false;
+        }
+    }
+
+    private void postar(String t) {
+        tela.post(() -> {
+            if (contador != null) contador.setText(t);
+        });
+    }
+
+    // Lê blocos de latência do mesmo processo; volta quando a camada some ou para
+    private void lerFluxo(String alvo) {
+        String nome = alvo.replace("'", "");
+        Process p = null;
+        int paradas = 0;
+        try {
+            p = MainActivity.abrirProcesso("n=0; while [ $n -lt 20000 ]; do "
+                    + "dumpsys SurfaceFlinger --latency '" + nome + "' 2>/dev/null; "
+                    + "echo ==FIM==; n=$((n+1)); sleep 0.2; done");
+            fluxo = p;
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            StringBuilder bloco = new StringBuilder();
+            String linha;
+            while (rodando && (linha = r.readLine()) != null) {
+                if (!linha.equals("==FIM==")) {
+                    bloco.append(linha).append('\n');
+                    continue;
+                }
+                int fps = calcular(bloco.toString());
+                bloco.setLength(0);
+                if (fps < 0) {
+                    postar("FPS --");
+                    if (++paradas >= 8) break;
+                } else {
+                    paradas = 0;
+                    postar("FPS " + fps);
+                }
+            }
+        } catch (Exception ignorado) {
+        } finally {
+            fluxo = null;
+            if (p != null) p.destroy();
         }
     }
 
@@ -284,6 +327,8 @@ public class FpsService extends Service {
         rodando = false;
         ligado = false;
         if (medidor != null) medidor.interrupt();
+        Process fl = fluxo;
+        if (fl != null) fl.destroy();
         if (contador != null) janelas.removeView(contador);
         contador = null;
         super.onDestroy();
