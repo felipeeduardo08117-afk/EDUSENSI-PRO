@@ -17,6 +17,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.view.Display;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.*;
 
@@ -105,6 +107,11 @@ public class MainActivity extends Activity {
             abas.addView(aba[i], new LinearLayout.LayoutParams(0, -2, 1));
         }
 
+        cartao(pagina[0], "Taxa de atualização");
+        grade(new String[]{"60 Hz", "90 Hz", "120 Hz"}, new int[]{60, 90, 120}, this::forcarHz);
+        botao("Restaurar taxa de atualização", this::restaurarHz);
+        texto("Sua tela informa: " + taxasDaTela() + ". O sistema ainda pode baixar a taxa por calor ou bateria.", 12);
+
         cartao(pagina[0], "DPI");
         EditText dpi = campo("Ex: 440");
         botao("Aplicar DPI", () -> aplicarDpi(dpi.getText().toString()));
@@ -165,7 +172,8 @@ public class MainActivity extends Activity {
                 "for p in $(pm list packages -3 | cut -d: -f2); do pm unsuspend $p >/dev/null; done; echo Apps reativados"));
 
         cartao(pagina[4], "Máximo desempenho");
-        texto("Na aba Jogos, toque no jogo e escolha Turbo.", 12);
+        texto("Na aba Jogos, toque no jogo e escolha Turbo. Ele usa a taxa escolhida na aba Tela (padrão 120 Hz).", 12);
+        botao("Compilar meus jogos (demora, faça 1 vez)", this::compilarJogos);
 
         cartao(paginas, "Resultado dos comandos");
         log = texto("", 12);
@@ -433,6 +441,60 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private String taxasDaTela() {
+        TreeSet<Integer> taxas = new TreeSet<>();
+        for (Display.Mode m : getWindowManager().getDefaultDisplay().getSupportedModes()) {
+            taxas.add(Math.round(m.getRefreshRate()));
+        }
+        return taxas + " Hz";
+    }
+
+    private String comandoHz(int hz) {
+        int modo = hz >= 120 ? 2 : (hz > 60 ? 1 : 0);
+        return "settings put secure refresh_rate_mode " + modo
+                + "; settings put system peak_refresh_rate " + hz + ".0"
+                + "; settings put system min_refresh_rate " + hz + ".0; ";
+    }
+
+    // Guarda o modo original do aparelho antes da primeira mudança
+    private void guardarModoOriginal() {
+        if (!prefs.contains("modo_original")) {
+            prefs.edit().putString("modo_original",
+                    executar("settings get secure refresh_rate_mode").trim()).apply();
+        }
+    }
+
+    private void forcarHz(int hz) {
+        if (!pronto()) return;
+        prefs.edit().putInt("hz", hz).apply();
+        fila.execute(() -> {
+            guardarModoOriginal();
+            String saida = executar(comandoHz(hz) + "echo Taxa pedida: " + hz + " Hz");
+            tela.post(() -> log.setText(saida));
+        });
+    }
+
+    private void restaurarHz() {
+        String original = prefs.getString("modo_original", "");
+        String modo = original.matches("\\d+")
+                ? "settings put secure refresh_rate_mode " + original + "; " : "";
+        prefs.edit().remove("hz").remove("modo_original").apply();
+        rodar(modo + "settings delete system peak_refresh_rate; settings delete system min_refresh_rate");
+    }
+
+    private void compilarJogos() {
+        StringBuilder cmd = new StringBuilder();
+        for (String pacote : jogos()) {
+            cmd.append("cmd package compile -m speed -f ").append(pacote).append("; ");
+        }
+        if (cmd.length() == 0) {
+            aviso("Adicione um jogo primeiro");
+            return;
+        }
+        aviso("Compilando, pode levar alguns minutos");
+        rodar(cmd.toString());
+    }
+
     private void escolherSuspensos() {
         String teclado = Settings.Secure.getString(getContentResolver(),
                 Settings.Secure.DEFAULT_INPUT_METHOD);
@@ -496,16 +558,17 @@ public class MainActivity extends Activity {
         fila.execute(() -> {
             StringBuilder cmd = new StringBuilder();
             String voltar = null;
-            if (turbo || res < 100) {
+            if (res < 100) {
                 cmd.append("am force-stop ").append(pacote).append("; ");
             }
             if (turbo) {
-                cmd.append("am kill-all; pm trim-caches 999G; ")
+                guardarModoOriginal();
+                cmd.append(comandoHz(prefs.getInt("hz", 120)))
+                        .append("cmd power set-mode 0; am kill-all; ")
                         .append("am set-standby-bucket ").append(pacote).append(" active; ")
                         .append("dumpsys deviceidle whitelist +").append(pacote).append("; ");
                 if (Build.VERSION.SDK_INT >= 31) {
-                    cmd.append("cmd game mode performance ").append(pacote).append("; ")
-                            .append("cmd package compile -m speed -f ").append(pacote).append("; ");
+                    cmd.append("cmd game mode performance ").append(pacote).append("; ");
                 }
             }
             if (res < 100) {
@@ -531,9 +594,8 @@ public class MainActivity extends Activity {
                 }
                 log.setText(saida);
                 startActivity(i);
-            }, 800);
+            }, 100);
         });
-        if (turbo) aviso("Otimizando, aguarde o jogo abrir...");
     }
 
     private TextView texto(String s, int tamanho) {
@@ -580,6 +642,16 @@ public class MainActivity extends Activity {
         b.setTextColor(Color.WHITE);
         pintar(b, BOTAO);
         b.setOnClickListener(v -> acao.run());
+        // animação: encolhe ao tocar e volta ao soltar
+        b.setOnTouchListener((v, e) -> {
+            int toque = e.getActionMasked();
+            if (toque == MotionEvent.ACTION_DOWN) {
+                v.animate().scaleX(0.93f).scaleY(0.93f).alpha(0.8f).setDuration(70).start();
+            } else if (toque == MotionEvent.ACTION_UP || toque == MotionEvent.ACTION_CANCEL) {
+                v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).start();
+            }
+            return false;
+        });
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
         p.setMargins(6, 8, 6, 8);
         b.setLayoutParams(p);
