@@ -22,6 +22,7 @@ public class LimpezaService extends Service {
                 + "settings put global transition_animation_scale 1.0; "
                 + "settings put global animator_duration_scale 1.0; ");
         DESLIGAR.put("energia", "settings put global adaptive_battery_management_enabled 1; ");
+        DESLIGAR.put("fixo", "cmd power set-fixed-performance-mode-enabled false; ");
         DESLIGAR.put("wifi", "cmd wifi force-low-latency-mode disabled; ");
         DESLIGAR.put("dnd", "cmd notification set_dnd off; ");
         DESLIGAR.put("dados", "cmd netpolicy set restrict-background false; ");
