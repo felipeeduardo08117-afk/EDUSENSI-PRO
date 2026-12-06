@@ -32,6 +32,10 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="contador de fps sobre os jogos" />
         </service>
+        <service
+            android:name=".LimpezaService"
+            android:exported="false"
+            android:stopWithTask="false" />
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
