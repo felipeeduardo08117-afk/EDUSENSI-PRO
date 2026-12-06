@@ -18,6 +18,11 @@ import android.view.MotionEvent;
 import android.view.WindowManager;
 import android.widget.TextView;
 
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -99,73 +104,141 @@ public class FpsService extends Service {
         janelas.addView(contador, posicao);
     }
 
-    // Conta os quadros (mostrados + descartados) entre duas leituras, sem limite
-    private void medir() {
-        MainActivity.executar("dumpsys SurfaceFlinger --timestats -clear -enable");
-        Map<String, Integer> antes = new HashMap<>();
-        long tempoAntes = 0;
-        while (rodando) {
-            long agora = SystemClock.elapsedRealtimeNanos();
-            String saida = MainActivity.executar("dumpsys SurfaceFlinger --timestats -dump"
-                    + " | grep -E 'layerName|totalFrames|droppedFrames'");
-            Map<String, Integer> quadros = ler(saida);
-            if (tempoAntes != 0) {
-                String texto = calcular(antes, quadros, (agora - tempoAntes) / 1e9);
-                tela.post(() -> {
-                    if (contador != null) contador.setText(texto);
-                });
-            }
-            antes = quadros;
-            tempoAntes = agora;
-            try {
-                Thread.sleep(300);
-            } catch (InterruptedException e) {
-                break;
-            }
+    // Um único shell fica aberto: cada leitura custa pouco e não trava o jogo
+    private Process shell;
+    private BufferedWriter entrada;
+    private BufferedReader saida;
+
+    private boolean abrirShell() {
+        try {
+            Method m = rikka.shizuku.Shizuku.class.getDeclaredMethod("newProcess",
+                    String[].class, String[].class, String.class);
+            m.setAccessible(true);
+            shell = (Process) m.invoke(null, new String[]{"sh"}, null, null);
+            entrada = new BufferedWriter(new OutputStreamWriter(shell.getOutputStream()));
+            saida = new BufferedReader(new InputStreamReader(shell.getInputStream()));
+            return true;
+        } catch (Exception e) {
+            return false;
         }
-        MainActivity.executar("dumpsys SurfaceFlinger --timestats -disable");
     }
 
-    private Map<String, Integer> ler(String saida) {
-        Map<String, Integer> mapa = new HashMap<>();
+    private String comando(String c) throws java.io.IOException {
+        entrada.write("(" + c + ") 2>&1\necho __FIM__\n");
+        entrada.flush();
+        StringBuilder sb = new StringBuilder();
+        String linha;
+        while ((linha = saida.readLine()) != null) {
+            if (linha.equals("__FIM__")) break;
+            sb.append(linha).append('\n');
+        }
+        return sb.toString();
+    }
+
+    // Lê só os horários de tela da camada do jogo (leve), sem unir todas as camadas
+    private void medir() {
+        if (!abrirShell()) {
+            tela.post(() -> {
+                if (contador != null) contador.setText("FPS ?");
+            });
+            return;
+        }
         String camada = null;
-        for (String linha : saida.split("\n")) {
-            String[] p = linha.split("=", 2);
-            if (p.length < 2) continue;
-            String chave = p[0].trim(), valor = p[1].trim();
-            if (chave.equals("layerName")) {
-                camada = valor;
-            } else if (camada != null
-                    && (chave.equals("totalFrames") || chave.equals("droppedFrames"))) {
+        long ultimaBusca = 0;
+        try {
+            while (rodando) {
+                long agora = SystemClock.elapsedRealtime();
+                if (camada == null && agora - ultimaBusca > 2000) {
+                    camada = acharCamada();
+                    ultimaBusca = agora;
+                }
+                String texto = "FPS --";
+                if (camada != null) {
+                    String s = comando("dumpsys SurfaceFlinger --latency '" + camada + "'");
+                    int fps = calcular(s);
+                    if (fps < 0) {
+                        camada = null; // jogo fechou ou reiniciou: procura de novo
+                    } else {
+                        texto = "FPS " + fps;
+                    }
+                }
+                final String t = texto;
+                tela.post(() -> {
+                    if (contador != null) contador.setText(t);
+                });
                 try {
-                    mapa.merge(camada, Integer.parseInt(valor), Integer::sum);
-                } catch (NumberFormatException ignorado) {
+                    Thread.sleep(300);
+                } catch (InterruptedException e) {
+                    break;
                 }
             }
+        } catch (Exception e) {
+            // shell caiu
         }
-        return mapa;
+        try {
+            shell.destroy();
+        } catch (Exception ignorado) {
+        }
     }
 
-    // Usa a camada com mais quadros novos, dando preferência aos jogos da lista
-    private String calcular(Map<String, Integer> antes, Map<String, Integer> depois, double segundos) {
+    // Escolhe a camada do jogo da lista; se não houver, a do app em primeiro plano
+    private String acharCamada() throws java.io.IOException {
+        String lista = comando("dumpsys SurfaceFlinger --list");
         Set<String> jogos = prefs.getStringSet("jogos", new HashSet<>());
-        long melhor = 0;
-        int novos = 0;
-        for (Map.Entry<String, Integer> c : depois.entrySet()) {
-            if (c.getKey().contains(getPackageName()) || !antes.containsKey(c.getKey())) continue;
-            int diferenca = c.getValue() - antes.get(c.getKey());
-            if (diferenca <= 0) continue;
-            long nota = diferenca;
-            for (String jogo : jogos) {
-                if (c.getKey().contains(jogo)) nota += 1000000;
-            }
-            if (nota > melhor) {
-                melhor = nota;
-                novos = diferenca;
+        String achada = escolher(lista, jogos);
+        if (achada != null) return achada;
+        String foco = comando("dumpsys window | grep -m1 mCurrentFocus");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(" ([\\w.]+)/").matcher(foco);
+        if (m.find() && !m.group(1).equals(getPackageName())) {
+            Set<String> um = new HashSet<>();
+            um.add(m.group(1));
+            return escolher(lista, um);
+        }
+        return null;
+    }
+
+    private String escolher(String lista, Set<String> pacotes) {
+        String primeira = null;
+        for (String linha : lista.split("\n")) {
+            String nome = linha.trim();
+            if (nome.isEmpty() || nome.startsWith("Background for") || nome.startsWith("Bounds for")
+                    || nome.contains("ActivityRecord") || nome.contains("Task=")) continue;
+            for (String pacote : pacotes) {
+                if (!nome.contains(pacote)) continue;
+                if (nome.startsWith("SurfaceView")) return nome;
+                if (primeira == null) primeira = nome;
             }
         }
-        if (novos == 0) return "FPS --";
-        return "FPS " + Math.round(novos / segundos);
+        return primeira;
+    }
+
+    // Quadros mostrados no último segundo; -1 se a camada sumiu ou ficou parada
+    private int calcular(String saidaTexto) {
+        long maior = 0;
+        java.util.List<Long> tempos = new java.util.ArrayList<>();
+        String[] linhas = saidaTexto.split("\n");
+        for (int i = 1; i < linhas.length; i++) {
+            String[] c = linhas[i].trim().split("\\s+");
+            if (c.length < 3) continue;
+            try {
+                long t = Long.parseLong(c[1]);
+                if (t <= 0 || t == Long.MAX_VALUE) continue;
+                tempos.add(t);
+                if (t > maior) maior = t;
+            } catch (NumberFormatException ignorado) {
+            }
+        }
+        if (tempos.isEmpty() || System.nanoTime() - maior > 2_000_000_000L) return -1;
+        long menor = maior;
+        int n = 0;
+        for (long t : tempos) {
+            if (t >= maior - 1_000_000_000L) {
+                n++;
+                if (t < menor) menor = t;
+            }
+        }
+        if (n < 2 || maior == menor) return 0;
+        return (int) Math.round((n - 1) / ((maior - menor) / 1e9));
     }
 
     @Override
