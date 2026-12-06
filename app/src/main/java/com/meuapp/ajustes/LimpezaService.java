@@ -17,12 +17,25 @@ public class LimpezaService extends Service {
 
     // O que cada opção do Mobilador faz para voltar ao original
     static final java.util.LinkedHashMap<String, String> DESLIGAR = new java.util.LinkedHashMap<>();
+    static final String SCAN_VOLTA =
+            "v=$(getprop debug.edu.ws); if [ -z \"$v\" ] || [ \"$v\" = null ]; "
+            + "then settings delete global wifi_scan_always_enabled; "
+            + "else settings put global wifi_scan_always_enabled $v; fi; "
+            + "v=$(getprop debug.edu.bs); if [ -z \"$v\" ] || [ \"$v\" = null ]; "
+            + "then settings delete global ble_scan_always_enabled; "
+            + "else settings put global ble_scan_always_enabled $v; fi; "
+            + "setprop debug.edu.ws ''; setprop debug.edu.bs ''";
+
     static {
         DESLIGAR.put("anim", "settings put global window_animation_scale 1.0; "
                 + "settings put global transition_animation_scale 1.0; "
                 + "settings put global animator_duration_scale 1.0; ");
         DESLIGAR.put("energia", "settings put global adaptive_battery_management_enabled 1; ");
         DESLIGAR.put("fixo", "cmd power set-fixed-performance-mode-enabled false; ");
+        DESLIGAR.put("blur", "settings put global disable_window_blurs 0; ");
+        DESLIGAR.put("logativ", "settings put global activity_starts_logging_enabled 1; ");
+        DESLIGAR.put("looper", "cmd looper_stats enable; ");
+        DESLIGAR.put("scan", SCAN_VOLTA + "; ");
         DESLIGAR.put("wifi", "cmd wifi force-low-latency-mode disabled; ");
         DESLIGAR.put("dnd", "cmd notification set_dnd off; ");
         DESLIGAR.put("dados", "cmd netpolicy set restrict-background false; ");
@@ -95,6 +108,12 @@ public class LimpezaService extends Service {
             e.putBoolean("bat_" + pacote, false);
         }
         e.remove("bat_ativos");
+        Set<String> drivers = new HashSet<>(p.getStringSet("drv_ativos", new HashSet<>()));
+        for (String pacote : drivers) {
+            MainActivity.driverAplicar(pacote, 0);
+            e.remove("drv_" + pacote);
+        }
+        e.remove("drv_ativos");
 
         String foco = "";
         boolean temDownscale = false;
