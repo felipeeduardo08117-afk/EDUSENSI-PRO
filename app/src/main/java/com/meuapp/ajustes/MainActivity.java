@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
     static final int DESTAQUE = 0xFFE53935; // cor do app
     static final int FUNDO = 0xFF0F0F14, CARTAO = 0xFF1C1C26, BOTAO = 0xFF2D2D3D;
 
-    private LinearLayout raiz, listaJogos;
+    private LinearLayout raiz, listaJogos, devCard;
     private TextView status, log, larguraAtual;
     private Button conectar;
     private int satPct = 130;
@@ -337,6 +337,30 @@ public class MainActivity extends Activity {
         TextView d3 = texto("Ao fechar o Edusensi (tirar dos recentes), tudo isso volta ao original sozinho.", 12);
         d3.setTextColor(0xFF8A8A99);
 
+        cartao(pagina[2], "Modo desenvolvedor");
+        devCard = raiz;
+        devCard.setVisibility(View.GONE);
+        TextView dd = texto("Aparece só porque as Opções do desenvolvedor estão ativas neste aparelho. Tudo volta ao original ao fechar o Edusensi.", 12);
+        dd.setTextColor(0xFF8A8A99);
+        botao("Driver gráfico por jogo", this::escolherJogoDriver);
+        TextView dd2 = texto("Prioridade de driver para o jogo escolhido. Só tem efeito se o aparelho tiver driver de jogo instalado. Use Turbo depois para reabrir o jogo.", 12);
+        dd2.setTextColor(0xFF8A8A99);
+        opcao("Sem desfoque nas janelas", "Desliga o efeito de blur do sistema (menos carga na GPU).", "blur",
+                "settings put global disable_window_blurs 1",
+                "settings put global disable_window_blurs 0");
+        opcao("Parar registro de atividades", "Para o sistema de anotar cada abertura de app.", "logativ",
+                "settings put global activity_starts_logging_enabled 0",
+                "settings put global activity_starts_logging_enabled 1");
+        opcao("Parar rastreio de loops (looper)", "Desliga a medição interna de tempo dos processos.", "looper",
+                "cmd looper_stats disable",
+                "cmd looper_stats enable");
+        opcao("Sem buscas Wi-Fi/Bluetooth em segundo plano", "Para o aparelho de procurar redes e dispositivos sozinho.", "scan",
+                "[ -z \"$(getprop debug.edu.ws)\" ] && setprop debug.edu.ws \"$(settings get global wifi_scan_always_enabled)\"; "
+                + "[ -z \"$(getprop debug.edu.bs)\" ] && setprop debug.edu.bs \"$(settings get global ble_scan_always_enabled)\"; "
+                + "settings put global wifi_scan_always_enabled 0; settings put global ble_scan_always_enabled 0",
+                LimpezaService.SCAN_VOLTA);
+
+
         cartao(pagina[3], "Limpeza");
         botao("Limpar cache de todos os apps",
                 () -> rodar("pm trim-caches 999G && echo Cache limpo"));
@@ -407,6 +431,10 @@ public class MainActivity extends Activity {
         for (View v : controles) v.setEnabled(ok);
         if (ok) {
             lerLargura();
+            fila.execute(() -> {
+                boolean dev = executar("settings get global development_settings_enabled").trim().startsWith("1");
+                tela.post(() -> devCard.setVisibility(dev ? View.VISIBLE : View.GONE));
+            });
             if (!prefs.getBoolean("limpou_v18", false)) {
                 prefs.edit().putBoolean("limpou_v18", true).apply();
                 fila.execute(() -> executar("setprop debug.hwui.renderer ''; setprop debug.sf.hw 0; "
@@ -432,6 +460,14 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             return "Erro: " + e;
         }
+    }
+
+    // Abre um processo que fica rodando (usado pelo contador de FPS)
+    static Process abrirProcesso(String script) throws Exception {
+        Method m = Shizuku.class.getDeclaredMethod("newProcess",
+                String[].class, String[].class, String.class);
+        m.setAccessible(true);
+        return (Process) m.invoke(null, new String[]{"sh", "-c", script}, null, null);
     }
 
     private void rodar(String cmd) {
@@ -678,6 +714,62 @@ public class MainActivity extends Activity {
         rodar(comandoBateria(pacote, ligar));
         aviso(ligar ? "Sem restrição ligada. Volta ao otimizado ao fechar o Edusensi."
                 : "Voltou ao otimizado");
+    }
+
+    // Preferência do driver gráfico por app: 0 padrão, 1 driver de jogo, 2 driver do sistema.
+    // Roda comandos direto (chamar fora da tela principal).
+    static String driverAplicar(String pacote, int modo) {
+        String[] chaves = {"game_driver_opt_in_apps", "game_driver_prerelease_opt_in_apps",
+                "game_driver_opt_out_apps"};
+        StringBuilder log = new StringBuilder();
+        for (int i = 0; i < chaves.length; i++) {
+            String atual = executar("settings get global " + chaves[i]).trim();
+            List<String> lista = new ArrayList<>();
+            if (!atual.isEmpty() && !atual.equals("null") && !atual.startsWith("Erro")) {
+                for (String p : atual.split(",")) {
+                    if (!p.isEmpty() && !p.equals(pacote)) lista.add(p);
+                }
+            }
+            int destino = modo == 1 ? 0 : (modo == 2 ? 2 : -1);
+            if (i == destino) lista.add(pacote);
+            String novo = android.text.TextUtils.join(",", lista);
+            log.append(executar(novo.isEmpty() ? "settings delete global " + chaves[i]
+                    : "settings put global " + chaves[i] + " " + novo));
+        }
+        return log.toString();
+    }
+
+    private void escolherJogoDriver() {
+        List<String> lista = new ArrayList<>(jogos());
+        if (lista.isEmpty()) {
+            aviso("Adicione um jogo em Meus jogos primeiro");
+            return;
+        }
+        String[] nomes = new String[lista.size()];
+        for (int i = 0; i < nomes.length; i++) nomes[i] = nome(lista.get(i));
+        new AlertDialog.Builder(this).setTitle("Escolha o jogo")
+                .setItems(nomes, (d, n) -> escolherDriver(lista.get(n))).show();
+    }
+
+    private void escolherDriver(String pacote) {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        int atual = prefs.getInt("drv_" + pacote, 0);
+        String[] op = {"Padrão", "Driver de jogo (mais prioridade)", "Driver do sistema"};
+        op[atual] = op[atual] + "  ✓";
+        new AlertDialog.Builder(this).setTitle("Driver gráfico: " + nome(pacote))
+                .setItems(op, (d, n) -> fila.execute(() -> {
+                    String saida = driverAplicar(pacote, n);
+                    Set<String> ativos = new HashSet<>(prefs.getStringSet("drv_ativos", new HashSet<>()));
+                    if (n == 0) ativos.remove(pacote); else ativos.add(pacote);
+                    prefs.edit().putInt("drv_" + pacote, n).putStringSet("drv_ativos", ativos).apply();
+                    tela.post(() -> {
+                        log.setText("Driver de " + nome(pacote) + ": " + op[n] + "\n" + saida);
+                        aviso("Aplicado. Reabra o jogo (Turbo) para valer.");
+                    });
+                })).show();
     }
 
     private void restaurarTudoAgora() {
