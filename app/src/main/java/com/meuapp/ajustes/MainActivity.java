@@ -295,7 +295,7 @@ public class MainActivity extends Activity {
         texto("Arraste o contador com o dedo para qualquer lugar da tela.", 12);
 
         cartao(pagina[2], "Resolução do jogo (gráficos)");
-        TextView avisoDown = texto("Deixa a imagem do jogo mais pixelada ao abrir (Jogar ou Turbo). Não mexe em DPI, largura mínima nem na tela. Alguns jogos ignoram.", 12);
+        TextView avisoDown = texto("Deixa só a imagem do jogo mais pixelada ao abrir por aqui (Jogar ou Turbo). Não mexe em DPI, largura mínima nem na tela.", 12);
         avisoDown.setTextColor(0xFF8A8A99);
         LinearLayout segD = linha();
         pintar(segD, FUNDO);
@@ -684,13 +684,14 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // Os comandos mudam conforme a versão do Android; os que não existirem só dão aviso
+    // Reduz a imagem só desse app (compatibilidade do Android), sem mexer na tela do celular
     private String comandoDownscale(String pacote, String fator) {
-        return "am force-stop " + pacote
-                + "; device_config put game_overlay " + pacote + " mode=2,downscaleFactor=" + fator
-                + "; cmd game set --mode 2 --downscale " + fator + " " + pacote
-                + "; cmd game downscale " + fator + " " + pacote
-                + "; cmd game mode performance " + pacote + "; ";
+        int pct = Math.round(Float.parseFloat(fator) * 100);
+        return "device_config delete game_overlay " + pacote
+                + "; am compat reset-all " + pacote
+                + "; am compat enable DOWNSCALED " + pacote
+                + "; am compat enable DOWNSCALE_" + pct + " " + pacote
+                + "; am force-stop " + pacote + "; ";
     }
 
     private String taxasDaTela() {
@@ -827,7 +828,7 @@ public class MainActivity extends Activity {
         prefs.edit().remove("down_" + pacote).apply();
         if (temModoJogo()) {
             rodar("device_config delete game_overlay " + pacote
-                    + "; cmd game reset " + pacote
+                    + "; am compat reset-all " + pacote
                     + "; cmd game downscale disable " + pacote
                     + "; cmd game mode standard " + pacote
                     + "; am force-stop " + pacote);
@@ -1068,7 +1069,7 @@ public class MainActivity extends Activity {
             StringBuilder cmd = new StringBuilder();
             for (String pacote : jogos()) {
                 cmd.append("device_config delete game_overlay ").append(pacote)
-                        .append("; cmd game reset ").append(pacote).append("; ");
+                        .append("; am compat reset-all ").append(pacote).append("; ");
             }
             if (cmd.length() > 0) rodar(cmd.toString());
         } else {
