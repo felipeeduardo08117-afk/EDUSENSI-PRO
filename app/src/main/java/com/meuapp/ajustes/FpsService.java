@@ -18,11 +18,6 @@ import android.view.MotionEvent;
 import android.view.WindowManager;
 import android.widget.TextView;
 
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
-import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
-import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -104,85 +99,128 @@ public class FpsService extends Service {
         janelas.addView(contador, posicao);
     }
 
-    // Um único shell fica aberto: cada leitura custa pouco e não trava o jogo
-    private Process shell;
-    private BufferedWriter entrada;
-    private BufferedReader saida;
-
-    private boolean abrirShell() {
-        try {
-            Method m = rikka.shizuku.Shizuku.class.getDeclaredMethod("newProcess",
-                    String[].class, String[].class, String.class);
-            m.setAccessible(true);
-            shell = (Process) m.invoke(null, new String[]{"sh"}, null, null);
-            entrada = new BufferedWriter(new OutputStreamWriter(shell.getOutputStream()));
-            saida = new BufferedReader(new InputStreamReader(shell.getInputStream()));
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
+    private String comando(String c) {
+        return MainActivity.executar(c);
     }
 
-    private String comando(String c) throws java.io.IOException {
-        entrada.write("(" + c + ") 2>&1\necho __FIM__\n");
-        entrada.flush();
-        StringBuilder sb = new StringBuilder();
-        String linha;
-        while ((linha = saida.readLine()) != null) {
-            if (linha.equals("__FIM__")) break;
-            sb.append(linha).append('\n');
-        }
-        return sb.toString();
+    private static String tirarId(String nome) {
+        return nome.replaceAll("#\\d+$", "");
     }
 
-    // Lê só os horários de tela da camada do jogo (leve), sem unir todas as camadas
+    // Lê só os horários de tela da camada do jogo (leve). Se isso não funcionar neste
+    // aparelho, usa as estatísticas do SurfaceFlinger (mais pesado, mas serve em qualquer um).
     private void medir() {
-        if (!abrirShell()) {
-            tela.post(() -> {
-                if (contador != null) contador.setText("FPS ?");
-            });
-            return;
-        }
         String camada = null;
         long ultimaBusca = 0;
-        try {
-            while (rodando) {
-                long agora = SystemClock.elapsedRealtime();
-                if (camada == null && agora - ultimaBusca > 2000) {
-                    camada = acharCamada();
-                    ultimaBusca = agora;
-                }
-                String texto = "FPS --";
-                if (camada != null) {
-                    String s = comando("dumpsys SurfaceFlinger --latency '" + camada + "'");
-                    int fps = calcular(s);
-                    if (fps < 0) {
-                        camada = null; // jogo fechou ou reiniciou: procura de novo
-                    } else {
-                        texto = "FPS " + fps;
+        int invalidas = 0;
+        boolean jaFuncionou = false, bruto = false;
+        while (rodando) {
+            long agora = SystemClock.elapsedRealtime();
+            if (camada == null && agora - ultimaBusca > 2000) {
+                camada = acharCamada();
+                ultimaBusca = agora;
+            }
+            String texto = "FPS --";
+            if (camada != null) {
+                String alvo = bruto ? camada : tirarId(camada);
+                int fps = calcular(comando("dumpsys SurfaceFlinger --latency '" + alvo + "'"));
+                if (fps < 0) {
+                    invalidas++;
+                    bruto = !bruto;
+                    if (invalidas % 2 == 0) camada = null;
+                    if (!jaFuncionou && invalidas >= 10) {
+                        medirPelasEstatisticas();
+                        return;
                     }
-                }
-                final String t = texto;
-                tela.post(() -> {
-                    if (contador != null) contador.setText(t);
-                });
-                try {
-                    Thread.sleep(300);
-                } catch (InterruptedException e) {
-                    break;
+                } else {
+                    jaFuncionou = true;
+                    invalidas = 0;
+                    texto = "FPS " + fps;
                 }
             }
-        } catch (Exception e) {
-            // shell caiu
+            final String t = texto;
+            tela.post(() -> {
+                if (contador != null) contador.setText(t);
+            });
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                return;
+            }
         }
-        try {
-            shell.destroy();
-        } catch (Exception ignorado) {
+    }
+
+    // Plano B: conta quadros mostrados + descartados entre duas leituras
+    private void medirPelasEstatisticas() {
+        comando("dumpsys SurfaceFlinger --timestats -clear -enable");
+        Map<String, Integer> antes = new HashMap<>();
+        long tempoAntes = 0;
+        while (rodando) {
+            long agora = SystemClock.elapsedRealtimeNanos();
+            String saida = comando("dumpsys SurfaceFlinger --timestats -dump"
+                    + " | grep -E 'layerName|totalFrames|droppedFrames'");
+            Map<String, Integer> quadros = ler(saida);
+            if (tempoAntes != 0) {
+                String texto = calcularEstatistica(antes, quadros, (agora - tempoAntes) / 1e9);
+                tela.post(() -> {
+                    if (contador != null) contador.setText(texto);
+                });
+            }
+            antes = quadros;
+            tempoAntes = agora;
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                break;
+            }
         }
+        comando("dumpsys SurfaceFlinger --timestats -disable");
+    }
+
+    private Map<String, Integer> ler(String saida) {
+        Map<String, Integer> mapa = new HashMap<>();
+        String camada = null;
+        for (String linha : saida.split("\n")) {
+            String[] p = linha.split("=", 2);
+            if (p.length < 2) continue;
+            String chave = p[0].trim(), valor = p[1].trim();
+            if (chave.equals("layerName")) {
+                camada = valor;
+            } else if (camada != null
+                    && (chave.equals("totalFrames") || chave.equals("droppedFrames"))) {
+                try {
+                    mapa.merge(camada, Integer.parseInt(valor), Integer::sum);
+                } catch (NumberFormatException ignorado) {
+                }
+            }
+        }
+        return mapa;
+    }
+
+    private String calcularEstatistica(Map<String, Integer> antes, Map<String, Integer> depois,
+                                       double segundos) {
+        Set<String> jogos = prefs.getStringSet("jogos", new HashSet<>());
+        long melhor = 0;
+        int novos = 0;
+        for (Map.Entry<String, Integer> c : depois.entrySet()) {
+            if (c.getKey().contains(getPackageName()) || !antes.containsKey(c.getKey())) continue;
+            int diferenca = c.getValue() - antes.get(c.getKey());
+            if (diferenca <= 0) continue;
+            long nota = diferenca;
+            for (String jogo : jogos) {
+                if (c.getKey().contains(jogo)) nota += 1000000;
+            }
+            if (nota > melhor) {
+                melhor = nota;
+                novos = diferenca;
+            }
+        }
+        if (novos == 0) return "FPS --";
+        return "FPS " + Math.round(novos / segundos);
     }
 
     // Escolhe a camada do jogo da lista; se não houver, a do app em primeiro plano
-    private String acharCamada() throws java.io.IOException {
+    private String acharCamada() {
         String lista = comando("dumpsys SurfaceFlinger --list");
         Set<String> jogos = prefs.getStringSet("jogos", new HashSet<>());
         String achada = escolher(lista, jogos);
