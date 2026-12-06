@@ -150,6 +150,9 @@ public class MainActivity extends Activity {
 
         cartao(pagina[3], "Contador de FPS");
         botao("Ligar contador", this::ligarFps);
+        texto("Velocidade de atualização", 12);
+        grade(new String[]{"Rápida 0,3s", "Média 0,5s", "Leve 2s"}, new int[]{300, 500, 2000},
+                v -> prefs.edit().putInt("fps_intervalo", v).apply());
         raiz.addView(criarBotao("Desligar contador",
                 () -> stopService(new Intent(this, FpsService.class))));
         texto("Tamanho", 14);
