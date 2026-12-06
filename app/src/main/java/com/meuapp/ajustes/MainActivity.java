@@ -7,6 +7,8 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.ColorStateList;
+import android.view.Gravity;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -42,21 +44,17 @@ public class MainActivity extends Activity {
     static final int FUNDO = 0xFF0F0F14, CARTAO = 0xFF1C1C26, BOTAO = 0xFF2D2D3D;
 
     private LinearLayout raiz, listaJogos;
-    private TextView status, log;
+    private TextView status, log, larguraAtual;
+    private Button conectar;
+    private final List<Button> botoesHz = new ArrayList<>();
     private SharedPreferences prefs;
 
     private final Shizuku.OnBinderReceivedListener ligou = this::aoConectar;
     private final Shizuku.OnBinderDeadListener caiu = this::atualizarStatus;
     private final Shizuku.OnRequestPermissionResultListener resposta = (c, r) -> atualizarStatus();
 
-    // Se o app foi reaberto com a resolução reduzida, restaura ao conectar
     private void aoConectar() {
         atualizarStatus();
-        String voltar = prefs.getString("restaurar", null);
-        if (voltar != null && pronto() && hasWindowFocus()) {
-            prefs.edit().remove("restaurar").apply();
-            rodar(voltar);
-        }
     }
 
     @Override
@@ -76,7 +74,9 @@ public class MainActivity extends Activity {
         topo.setTextColor(DESTAQUE);
         topo.setTypeface(Typeface.DEFAULT_BOLD);
         status = texto("", 14);
-        raiz.addView(criarBotao("Conectar ao Shizuku", this::pedirPermissao));
+        conectar = criarBotao("Conectar ao Shizuku", this::pedirPermissao);
+        pintar(conectar, DESTAQUE);
+        raiz.addView(conectar);
 
         LinearLayout abas = linha();
         base.addView(abas);
@@ -107,24 +107,50 @@ public class MainActivity extends Activity {
             abas.addView(aba[i], new LinearLayout.LayoutParams(0, -2, 1));
         }
 
+        cartao(pagina[0], "Largura mínima (DPI)");
+        larguraAtual = texto("--", 44);
+        larguraAtual.setGravity(Gravity.CENTER);
+        larguraAtual.setTypeface(Typeface.DEFAULT_BOLD);
+        texto("valor atual do celular", 12).setGravity(Gravity.CENTER);
+        EditText largura = campo("Digite, ex: 630");
+        largura.setGravity(Gravity.CENTER);
+        largura.setPadding(24, 28, 24, 28);
+        pintar(largura, FUNDO);
+        grade(new String[]{"500", "600", "630", "700"}, new int[]{500, 600, 630, 700}, this::aplicarLargura);
+        LinearLayout acoes = linha();
+        raiz.addView(acoes);
+        Button aplicar = criarBotao("Aplicar", () -> {
+            try {
+                aplicarLargura(Integer.parseInt(largura.getText().toString().trim()));
+            } catch (NumberFormatException e) {
+                aviso("Digite um número");
+            }
+        });
+        pintar(aplicar, DESTAQUE);
+        Button voltarLargura = criarBotao("Restaurar", this::restaurarLargura);
+        for (Button b : new Button[]{aplicar, voltarLargura}) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            p.setMargins(6, 8, 6, 8);
+            acoes.addView(b, p);
+            controles.add(b);
+        }
+        texto("Número maior deixa tudo menor.", 12).setGravity(Gravity.CENTER);
+
         cartao(pagina[0], "Taxa de atualização");
         grade(new String[]{"Auto", "60 Hz", "90 Hz", "120 Hz"}, new int[]{0, 60, 90, 120}, this::forcarHz);
-        botao("Restaurar taxa de atualização", this::restaurarHz);
-        texto("Sua tela informa: " + taxasDaTela() + ". O sistema ainda pode baixar a taxa por calor ou bateria.", 12);
-
-        cartao(pagina[0], "DPI");
-        EditText dpi = campo("Ex: 440");
-        botao("Aplicar DPI", () -> aplicarDpi(dpi.getText().toString()));
-        botao("Restaurar DPI", () -> rodar("wm density reset"));
-
-        cartao(pagina[0], "Resolução da tela");
-        grade(new String[]{"90%", "80%", "70%"}, new int[]{90, 80, 70}, this::aplicarResolucao);
-        grade(new String[]{"50%", "40%", "30%"}, new int[]{50, 40, 30}, this::aplicarResolucao);
-        botao("Restaurar resolução e DPI", () -> rodar("wm size reset; wm density reset"));
+        LinearLayout linhaHz = (LinearLayout) raiz.getChildAt(raiz.getChildCount() - 1);
+        for (int i = 0; i < linhaHz.getChildCount(); i++) {
+            Button b = (Button) linhaHz.getChildAt(i);
+            b.setTextSize(12);
+            b.setPadding(0, 0, 0, 0);
+            botoesHz.add(b);
+        }
+        marcarHz();
+        texto("Sua tela: " + taxasDaTela() + ". Auto volta ao padrão.", 12).setGravity(Gravity.CENTER);
 
         cartao(pagina[0], "Saturação");
         barra(0, 100, 100, " %", v -> rodar("cmd color_display set-saturation " + v));
-        texto("Sem root só dá para reduzir (100% = normal). Para cores mais fortes, use o Modo de tela do celular.", 12);
+        texto("100% é o normal. Sem root só dá para reduzir.", 12);
         raiz.addView(criarBotao("Abrir configurações de tela",
                 () -> startActivity(new Intent(Settings.ACTION_DISPLAY_SETTINGS))));
 
@@ -190,11 +216,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        String voltar = prefs.getString("restaurar", null);
-        if (voltar != null && pronto()) {
-            prefs.edit().remove("restaurar").apply();
-            rodar(voltar);
-        }
         atualizarStatus();
     }
 
@@ -229,7 +250,9 @@ public class MainActivity extends Activity {
     private void atualizarStatus() {
         boolean ok = pronto();
         status.setText(ok ? "Shizuku ativado ✅" : "Shizuku desativado ❌ (app bloqueado)");
+        conectar.setVisibility(ok ? View.GONE : View.VISIBLE);
         for (View v : controles) v.setEnabled(ok);
+        if (ok) lerLargura();
     }
 
     static String executar(String cmd) {
@@ -273,57 +296,64 @@ public class MainActivity extends Activity {
         return n;
     }
 
-    private void aplicarDpi(String texto) {
-        if (!pronto()) return;
-        int novo;
-        try {
-            novo = Integer.parseInt(texto.trim());
-        } catch (NumberFormatException e) {
-            aviso("Digite um número");
-            return;
-        }
-        fila.execute(() -> {
-            String s = executar("wm density");
-            int[] fisico = ler(s, "Physical", "(\\d+)");
-            if (fisico == null) {
-                tela.post(() -> log.setText(s));
-                return;
-            }
-            int min = fisico[0] * 7 / 10, max = fisico[0] * 14 / 10;
-            if (novo < min || novo > max) {
-                tela.post(() -> aviso("Use um DPI entre " + min + " e " + max));
-                return;
-            }
-            int[] antes = ler(s, "Override", "(\\d+)");
-            String voltar = antes == null ? "wm density reset" : "wm density " + antes[0];
-            tela.post(() -> comConfirmacao("wm density " + novo, voltar));
-        });
+    // Largura mínima (dp) = menor lado da tela em pixels * 160 / densidade
+    private int menorLado(String saida) {
+        int[] t = ler(saida, "Override", "(\\d+)x(\\d+)");
+        if (t == null) t = ler(saida, "Physical", "(\\d+)x(\\d+)");
+        return t == null ? 0 : Math.min(t[0], t[1]);
     }
 
-    private void aplicarResolucao(int porcento) {
+    private void lerLargura() {
         if (!pronto()) return;
         fila.execute(() -> {
             String s = executar("wm size; wm density");
-            int[] tam = ler(s, "Physical", "(\\d+)x(\\d+)");
-            int[] den = ler(s, "Physical", "(\\d+)(?!\\d|x)");
-            if (tam == null || den == null) {
+            int[] d = ler(s, "Override", "(\\d+)(?!\\d|x)");
+            if (d == null) d = ler(s, "Physical", "(\\d+)(?!\\d|x)");
+            int lado = menorLado(s);
+            if (d == null || lado == 0) return;
+            String valor = String.valueOf(lado * 160 / d[0]);
+            tela.post(() -> larguraAtual.setText(valor));
+        });
+    }
+
+    private void aplicarLargura(int dp) {
+        if (!pronto()) return;
+        if (dp < 320 || dp > 900) {
+            aviso("Use um valor entre 320 e 900");
+            return;
+        }
+        fila.execute(() -> {
+            String s = executar("wm size; wm density");
+            int lado = menorLado(s);
+            if (lado == 0) {
                 tela.post(() -> log.setText(s));
                 return;
             }
-            int[] tamAntes = ler(s, "Override", "(\\d+)x(\\d+)");
-            int[] denAntes = ler(s, "Override", "(\\d+)(?!\\d|x)");
-            int l = tam[0] * porcento / 100 / 2 * 2;
-            int a = tam[1] * porcento / 100 / 2 * 2;
-            String novo = "wm size " + l + "x" + a + "; wm density " + (den[0] * porcento / 100);
-            String voltar = (tamAntes == null ? "wm size reset" : "wm size " + tamAntes[0] + "x" + tamAntes[1])
-                    + "; " + (denAntes == null ? "wm density reset" : "wm density " + denAntes[0]);
-            tela.post(() -> comConfirmacao(novo, voltar));
+            int[] antes = ler(s, "Override", "(\\d+)(?!\\d|x)");
+            String voltar = antes == null ? "wm density reset" : "wm density " + antes[0];
+            // guarda o valor que o celular tinha antes da primeira mudança
+            if (!prefs.contains("dpi_original")) {
+                prefs.edit().putString("dpi_original", voltar).apply();
+            }
+            tela.post(() -> comConfirmacao("wm density " + (lado * 160 / dp), voltar));
         });
+    }
+
+    private void restaurarLargura() {
+        String original = prefs.getString("dpi_original", null);
+        if (original == null) {
+            aviso("O app ainda não mudou a largura");
+            return;
+        }
+        rodar(original);
+        prefs.edit().remove("dpi_original").apply();
+        lerLargura();
     }
 
     // Se não confirmar em 10 segundos, volta sozinho
     private void comConfirmacao(String novo, String voltar) {
         rodar(novo);
+        lerLargura();
         final boolean[] decidido = {false};
         AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle("Manter esta configuração?")
@@ -333,11 +363,13 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Voltar", (x, y) -> {
                     decidido[0] = true;
                     rodar(voltar);
+                    lerLargura();
                 })
                 .show();
         tela.postDelayed(() -> {
             if (!decidido[0]) {
                 rodar(voltar);
+                lerLargura();
                 if (!isFinishing()) d.dismiss();
             }
         }, 10000);
@@ -409,15 +441,15 @@ public class MainActivity extends Activity {
     }
 
     private void menuJogo(String pacote) {
-        int res = prefs.getInt("res_" + pacote, 100);
-        String[] opcoes = {"Jogar", "Turbo: otimizar e jogar", "Resolução ao jogar (" + res + "%)",
+        String down = prefs.getString("down_" + pacote, "");
+        String[] opcoes = {"Jogar", "Turbo: otimizar e jogar", "Downscale (" + (down.isEmpty() ? "normal" : down) + ")",
                 "Restaurar jogo", "Remover da lista"};
         new AlertDialog.Builder(this)
                 .setTitle(nome(pacote))
                 .setItems(opcoes, (d, n) -> {
                     if (n == 0) jogar(pacote, false);
                     if (n == 1) jogar(pacote, true);
-                    if (n == 2) escolherResolucao(pacote);
+                    if (n == 2) escolherDownscale(pacote);
                     if (n == 3) restaurarJogo(pacote);
                     if (n == 4) {
                         Set<String> s = jogos();
@@ -429,16 +461,44 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void escolherResolucao(String pacote) {
-        int[] valores = {100, 90, 80, 70, 60, 50, 40, 30};
-        String[] nomes = {"Normal", "90%", "80%", "70%", "60%", "50%", "40%", "30%"};
+    // Reduz só a imagem do jogo, sem mexer na tela do celular
+    private void escolherDownscale(String pacote) {
+        if (!temModoJogo()) return;
+        String[] valores = {"", "0.8", "0.7", "0.6", "0.5", "0.4", "0.35", "0.3"};
+        String[] nomes = {"Normal", "0.80", "0.70", "0.60", "0.50", "0.40", "0.35 (pixelado)", "0.30 (bem pixelado)"};
         new AlertDialog.Builder(this)
-                .setTitle("Resolução ao jogar")
+                .setTitle("Downscale do jogo")
                 .setItems(nomes, (d, n) -> {
-                    prefs.edit().putInt("res_" + pacote, valores[n]).apply();
-                    aviso("Salvo. Toque em Jogar. Ao voltar para este app, a tela é restaurada.");
+                    if (valores[n].isEmpty()) {
+                        restaurarJogo(pacote);
+                        return;
+                    }
+                    if (!pronto()) {
+                        aviso("Ative o Shizuku primeiro");
+                        return;
+                    }
+                    prefs.edit().putString("down_" + pacote, valores[n]).apply();
+                    fila.execute(() -> {
+                        String saida = executar(comandoDownscale(pacote, valores[n])
+                                + "echo ---; device_config get game_overlay " + pacote
+                                + "; cmd game list-modes " + pacote);
+                        tela.post(() -> new AlertDialog.Builder(this)
+                                .setTitle("Aplicado, agora abra o jogo")
+                                .setMessage(saida)
+                                .setPositiveButton("OK", null)
+                                .show());
+                    });
                 })
                 .show();
+    }
+
+    // Os comandos mudam conforme a versão do Android; os que não existirem só dão aviso
+    private String comandoDownscale(String pacote, String fator) {
+        return "am force-stop " + pacote
+                + "; device_config put game_overlay " + pacote + " mode=2,downscaleFactor=" + fator
+                + "; cmd game set --mode 2 --downscale " + fator + " " + pacote
+                + "; cmd game downscale " + fator + " " + pacote
+                + "; cmd game mode performance " + pacote + "; ";
     }
 
     private String taxasDaTela() {
@@ -464,6 +524,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void marcarHz() {
+        int atual = prefs.getInt("hz", -1);
+        int[] valores = {0, 60, 90, 120};
+        for (int i = 0; i < botoesHz.size(); i++) {
+            pintar(botoesHz.get(i), valores[i] == atual ? DESTAQUE : BOTAO);
+        }
+    }
+
     private void forcarHz(int hz) {
         if (!pronto()) return;
         if (hz == 0) {
@@ -471,6 +539,7 @@ public class MainActivity extends Activity {
             return;
         }
         prefs.edit().putInt("hz", hz).apply();
+        marcarHz();
         fila.execute(() -> {
             guardarModoOriginal();
             String saida = executar(comandoHz(hz) + "echo Taxa pedida: " + hz + " Hz");
@@ -483,6 +552,7 @@ public class MainActivity extends Activity {
         String modo = original.matches("\\d+")
                 ? "settings put secure refresh_rate_mode " + original + "; " : "";
         prefs.edit().putInt("hz", 0).remove("modo_original").apply();
+        marcarHz();
         rodar(modo + "settings delete system peak_refresh_rate; settings delete system min_refresh_rate");
     }
 
@@ -540,9 +610,11 @@ public class MainActivity extends Activity {
     }
 
     private void restaurarJogo(String pacote) {
-        prefs.edit().remove("res_" + pacote).apply();
+        prefs.edit().remove("down_" + pacote).apply();
         if (temModoJogo()) {
             rodar("device_config delete game_overlay " + pacote
+                    + "; cmd game reset " + pacote
+                    + "; cmd game downscale disable " + pacote
                     + "; cmd game mode standard " + pacote
                     + "; am force-stop " + pacote);
         }
@@ -558,14 +630,16 @@ public class MainActivity extends Activity {
             aviso("Jogo não encontrado");
             return;
         }
-        int res = prefs.getInt("res_" + pacote, 100);
+        String down = prefs.getString("down_" + pacote, "");
         fila.execute(() -> {
             StringBuilder cmd = new StringBuilder();
-            String voltar = null;
-            if (turbo || res < 100) {
+            if (turbo || !down.isEmpty()) {
                 cmd.append("am force-stop ").append(pacote).append("; ");
             }
             if (turbo) {
+                if (down.isEmpty()) {
+                    cmd.append("device_config delete game_overlay ").append(pacote).append("; ");
+                }
                 int hz = prefs.getInt("hz", 120);
                 if (hz > 0) {
                     guardarModoOriginal();
@@ -573,7 +647,6 @@ public class MainActivity extends Activity {
                 }
                 // tira limites de FPS: padrão de 60 do Android 15+ e ajustes por jogo
                 cmd.append("setprop debug.graphics.game_default_frame_rate.disabled true; ")
-                        .append("device_config delete game_overlay ").append(pacote).append("; ")
                         .append("cmd power set-mode 0; am kill-all; ")
                         .append("am set-standby-bucket ").append(pacote).append(" active; ")
                         .append("dumpsys deviceidle whitelist +").append(pacote).append("; ");
@@ -581,27 +654,11 @@ public class MainActivity extends Activity {
                     cmd.append("cmd game mode performance ").append(pacote).append("; ");
                 }
             }
-            if (res < 100) {
-                String s = executar("wm size; wm density");
-                int[] tam = ler(s, "Physical", "(\\d+)x(\\d+)");
-                int[] den = ler(s, "Physical", "(\\d+)(?!\\d|x)");
-                if (tam != null && den != null) {
-                    int[] tamAntes = ler(s, "Override", "(\\d+)x(\\d+)");
-                    int[] denAntes = ler(s, "Override", "(\\d+)(?!\\d|x)");
-                    voltar = (tamAntes == null ? "wm size reset" : "wm size " + tamAntes[0] + "x" + tamAntes[1])
-                            + "; " + (denAntes == null ? "wm density reset" : "wm density " + denAntes[0]);
-                    cmd.append("wm size ").append(tam[0] * res / 100 / 2 * 2).append("x")
-                            .append(tam[1] * res / 100 / 2 * 2)
-                            .append("; wm density ").append(den[0] * res / 100).append("; ");
-                }
+            if (!down.isEmpty() && Build.VERSION.SDK_INT >= 31) {
+                cmd.append(comandoDownscale(pacote, down));
             }
             String saida = cmd.length() == 0 ? "" : executar(cmd.toString());
-            String restaurar = voltar;
             tela.postDelayed(() -> {
-                // não troca o valor original se já havia uma restauração pendente
-                if (restaurar != null && !prefs.contains("restaurar")) {
-                    prefs.edit().putString("restaurar", restaurar).apply();
-                }
                 log.setText(saida);
                 startActivity(i);
             }, 100);
@@ -706,6 +763,8 @@ public class MainActivity extends Activity {
         SeekBar s = new SeekBar(this);
         s.setMax(max - min);
         s.setProgress(inicial - min);
+        s.setProgressTintList(ColorStateList.valueOf(DESTAQUE));
+        s.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
         s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar x, int p, boolean u) {
                 t.setText((p + min) + unidade);
