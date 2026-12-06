@@ -328,9 +328,6 @@ public class MainActivity extends Activity {
         opcao("Modo desempenho", "Desliga economia de energia e bateria adaptável.", "energia",
                 "settings put global low_power 0; settings put global adaptive_battery_management_enabled 0; settings put system psm_switch 0",
                 "settings put global adaptive_battery_management_enabled 1");
-        opcao("Desempenho fixo (experimental)", "Pede ao sistema para manter o desempenho constante. Pode não existir no seu aparelho.", "fixo",
-                "cmd power set-fixed-performance-mode-enabled true",
-                "cmd power set-fixed-performance-mode-enabled false");
         TextView d2 = texto("Bateria sem restrição fica no menu de cada jogo (toque no jogo).", 12);
         d2.setTextColor(0xFF8A8A99);
         botao("Restaurar tudo ao original agora", this::restaurarTudoAgora);
@@ -342,9 +339,6 @@ public class MainActivity extends Activity {
         devCard.setVisibility(View.GONE);
         TextView dd = texto("Aparece só porque as Opções do desenvolvedor estão ativas neste aparelho. Tudo volta ao original ao fechar o Edusensi.", 12);
         dd.setTextColor(0xFF8A8A99);
-        botao("Driver gráfico por jogo", this::escolherJogoDriver);
-        TextView dd2 = texto("Prioridade de driver para o jogo escolhido. Só tem efeito se o aparelho tiver driver de jogo instalado. Use Turbo depois para reabrir o jogo.", 12);
-        dd2.setTextColor(0xFF8A8A99);
         opcao("Sem desfoque nas janelas", "Desliga o efeito de blur do sistema (menos carga na GPU).", "blur",
                 "settings put global disable_window_blurs 1",
                 "settings put global disable_window_blurs 0");
@@ -435,6 +429,10 @@ public class MainActivity extends Activity {
                 boolean dev = executar("settings get global development_settings_enabled").trim().startsWith("1");
                 tela.post(() -> devCard.setVisibility(dev ? View.VISIBLE : View.GONE));
             });
+            if (!prefs.getBoolean("limpou_v23", false)) {
+                prefs.edit().putBoolean("limpou_v23", true).apply();
+                fila.execute(() -> executar("cmd power set-fixed-performance-mode-enabled false"));
+            }
             if (!prefs.getBoolean("limpou_v18", false)) {
                 prefs.edit().putBoolean("limpou_v18", true).apply();
                 fila.execute(() -> executar("setprop debug.hwui.renderer ''; setprop debug.sf.hw 0; "
@@ -739,39 +737,6 @@ public class MainActivity extends Activity {
         return log.toString();
     }
 
-    private void escolherJogoDriver() {
-        List<String> lista = new ArrayList<>(jogos());
-        if (lista.isEmpty()) {
-            aviso("Adicione um jogo em Meus jogos primeiro");
-            return;
-        }
-        String[] nomes = new String[lista.size()];
-        for (int i = 0; i < nomes.length; i++) nomes[i] = nome(lista.get(i));
-        new AlertDialog.Builder(this).setTitle("Escolha o jogo")
-                .setItems(nomes, (d, n) -> escolherDriver(lista.get(n))).show();
-    }
-
-    private void escolherDriver(String pacote) {
-        if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
-            return;
-        }
-        int atual = prefs.getInt("drv_" + pacote, 0);
-        String[] op = {"Padrão", "Driver de jogo (mais prioridade)", "Driver do sistema"};
-        op[atual] = op[atual] + "  ✓";
-        new AlertDialog.Builder(this).setTitle("Driver gráfico: " + nome(pacote))
-                .setItems(op, (d, n) -> fila.execute(() -> {
-                    String saida = driverAplicar(pacote, n);
-                    Set<String> ativos = new HashSet<>(prefs.getStringSet("drv_ativos", new HashSet<>()));
-                    if (n == 0) ativos.remove(pacote); else ativos.add(pacote);
-                    prefs.edit().putInt("drv_" + pacote, n).putStringSet("drv_ativos", ativos).apply();
-                    tela.post(() -> {
-                        log.setText("Driver de " + nome(pacote) + ": " + op[n] + "\n" + saida);
-                        aviso("Aplicado. Reabra o jogo (Turbo) para valer.");
-                    });
-                })).show();
-    }
-
     private void restaurarTudoAgora() {
         if (!pronto()) {
             aviso("Ative o Shizuku primeiro");
@@ -1003,7 +968,7 @@ public class MainActivity extends Activity {
             if (bat) cmd.append(comandoBateria(pacote, true));
             if (turbo) {
                 cmd.append("setprop debug.graphics.game_default_frame_rate.disabled true; ")
-                        .append("cmd power set-mode 0; am kill-all; ")
+                        .append("am kill-all; ")
                         .append("am set-standby-bucket ").append(pacote).append(" active; ");
                 if (Build.VERSION.SDK_INT >= 31) {
                     cmd.append("cmd game mode performance ").append(pacote).append("; ");
