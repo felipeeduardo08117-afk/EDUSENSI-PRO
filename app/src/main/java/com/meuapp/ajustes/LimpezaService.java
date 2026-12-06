@@ -15,6 +15,24 @@ import rikka.shizuku.Shizuku;
 // Fica de prontidão: quando o Edusensi é fechado (tirado dos recentes), devolve o que foi ligado
 public class LimpezaService extends Service {
 
+    // O que cada opção do Mobilador faz para voltar ao original
+    static final java.util.LinkedHashMap<String, String> DESLIGAR = new java.util.LinkedHashMap<>();
+    static {
+        DESLIGAR.put("anim", "settings put global window_animation_scale 1.0; "
+                + "settings put global transition_animation_scale 1.0; "
+                + "settings put global animator_duration_scale 1.0; ");
+        DESLIGAR.put("energia", "settings put global adaptive_battery_management_enabled 1; ");
+        DESLIGAR.put("wifi", "cmd wifi force-low-latency-mode disabled; ");
+        DESLIGAR.put("dnd", "cmd notification set_dnd off; ");
+        DESLIGAR.put("dados", "cmd netpolicy set restrict-background false; ");
+    }
+
+    // Desliga todos os filtros de cor
+    static final String FILTRO_OFF = "settings put secure accessibility_display_daltonizer_enabled 0; "
+            + "settings put secure accessibility_display_inversion_enabled 0; "
+            + "settings put secure night_display_activated 0; "
+            + "settings put system blue_light_filter 0; ";
+
     @Override
     public IBinder onBind(Intent i) {
         return null;
@@ -51,15 +69,15 @@ public class LimpezaService extends Service {
         StringBuilder c = new StringBuilder();
         SharedPreferences.Editor e = p.edit();
 
-        if (p.getBoolean("opt_anim", false)) {
-            c.append("settings put global window_animation_scale 1.0; "
-                    + "settings put global transition_animation_scale 1.0; "
-                    + "settings put global animator_duration_scale 1.0; ");
-            e.putBoolean("opt_anim", false);
+        for (Map.Entry<String, String> d : DESLIGAR.entrySet()) {
+            if (p.getBoolean("opt_" + d.getKey(), false)) {
+                c.append(d.getValue());
+                e.putBoolean("opt_" + d.getKey(), false);
+            }
         }
-        if (p.getBoolean("opt_energia", false)) {
-            c.append("settings put global adaptive_battery_management_enabled 1; ");
-            e.putBoolean("opt_energia", false);
+        if (p.getInt("filtro", 0) != 0) {
+            c.append(FILTRO_OFF);
+            e.putInt("filtro", 0);
         }
         if (p.getInt("hz", -1) > 0) {
             String original = p.getString("modo_original", "");
