@@ -684,14 +684,20 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // Reduz a imagem só desse app (compatibilidade do Android), sem mexer na tela do celular
+    // Reduz a imagem só desse app, sem mexer na tela do celular.
+    // Ordem importa: o Android refaz os ajustes do jogo quando o modo muda, então a
+    // compatibilidade é ligada por último, depois de uma pausa.
     private String comandoDownscale(String pacote, String fator) {
         int pct = Math.round(Float.parseFloat(fator) * 100);
-        return "device_config delete game_overlay " + pacote
-                + "; am compat reset-all " + pacote
-                + "; am compat enable DOWNSCALED " + pacote
+        return "if [ \"$(device_config get game_overlay " + pacote + ")\" != null ]; then "
+                + "device_config delete game_overlay " + pacote + "; sleep 1; fi; "
+                + "am compat reset-all " + pacote
+                + "; cmd game set --mode 2 --downscale " + fator + " " + pacote
+                + "; cmd game mode performance " + pacote
+                + "; sleep 1; am compat enable DOWNSCALED " + pacote
                 + "; am compat enable DOWNSCALE_" + pct + " " + pacote
-                + "; am force-stop " + pacote + "; ";
+                + "; am force-stop " + pacote
+                + "; echo ---; cmd game list-modes " + pacote + "; ";
     }
 
     private String taxasDaTela() {
