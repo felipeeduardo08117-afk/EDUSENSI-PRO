@@ -18,8 +18,10 @@ import android.view.MotionEvent;
 import android.view.WindowManager;
 import android.widget.TextView;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -109,24 +111,14 @@ public class FpsService extends Service {
 
     private volatile Process fluxo;
 
-    // Acha a camada do jogo e abre UM processo que fica lendo os quadros mostrados
-    // (bem mais leve do que abrir um processo novo a cada leitura).
-    // Conta quadros que o jogo entregou à tela, não a taxa de Hz.
+    // Procura todas as camadas do jogo, testa cada uma e acompanha as melhores juntas.
+    // O número mostrado é o da camada que mais entrega quadros (a do jogo de verdade).
     private void medir() {
         int falhas = 0;
         boolean jaFuncionou = false;
         while (rodando) {
-            String camada = acharCamada();
-            String alvo = null;
-            if (camada != null) {
-                for (String nome : new String[]{tirarId(camada), camada}) {
-                    if (calcular(comando("dumpsys SurfaceFlinger --latency '" + nome + "'")) >= 0) {
-                        alvo = nome;
-                        break;
-                    }
-                }
-            }
-            if (alvo == null) {
+            List<String> alvos = testarCamadas(acharCamadas());
+            if (alvos.isEmpty()) {
                 falhas++;
                 postar("FPS --");
                 if (!jaFuncionou && falhas >= 4) {
@@ -138,8 +130,28 @@ public class FpsService extends Service {
             }
             jaFuncionou = true;
             falhas = 0;
-            lerFluxo(alvo);
+            lerFluxo(alvos);
         }
+    }
+
+    // Devolve (até 3) nomes que funcionam, das camadas com mais quadros
+    private List<String> testarCamadas(List<String> camadas) {
+        final List<String> nomes = new ArrayList<>();
+        final List<Integer> valores = new ArrayList<>();
+        for (String camada : camadas) {
+            if (!rodando) break;
+            for (String nome : new String[]{tirarId(camada), camada}) {
+                int v = calcular(comando("dumpsys SurfaceFlinger --latency '" + nome + "'"));
+                if (v >= 0) {
+                    int pos = 0;
+                    while (pos < valores.size() && valores.get(pos) >= v) pos++;
+                    nomes.add(pos, nome);
+                    valores.add(pos, v);
+                    break;
+                }
+            }
+        }
+        return nomes.size() > 3 ? new ArrayList<>(nomes.subList(0, 3)) : nomes;
     }
 
     private boolean dormir(long ms) {
@@ -161,33 +173,39 @@ public class FpsService extends Service {
         });
     }
 
-    // Lê blocos de latência do mesmo processo; volta quando a camada some ou para
-    private void lerFluxo(String alvo) {
-        String nome = alvo.replace("'", "");
+    // Um processo só lê todas as camadas escolhidas, 1 vez por segundo
+    private void lerFluxo(List<String> alvos) {
+        StringBuilder script = new StringBuilder("n=0; while [ $n -lt 5000 ]; do ");
+        for (String alvo : alvos) {
+            script.append("nice -n 19 dumpsys SurfaceFlinger --latency '")
+                    .append(alvo.replace("'", "")).append("' 2>/dev/null; echo ==CAMADA==; ");
+        }
+        script.append("echo ==FIM==; n=$((n+1)); sleep 1; done");
         Process p = null;
         int paradas = 0;
         try {
-            p = MainActivity.abrirProcesso("n=0; while [ $n -lt 5000 ]; do "
-                    + "nice -n 19 dumpsys SurfaceFlinger --latency '" + nome + "' 2>/dev/null; "
-                    + "echo ==FIM==; n=$((n+1)); sleep 1; done");
+            p = MainActivity.abrirProcesso(script.toString());
             fluxo = p;
             java.io.BufferedReader r = new java.io.BufferedReader(
                     new java.io.InputStreamReader(p.getInputStream()));
             StringBuilder bloco = new StringBuilder();
+            int melhor = -1;
             String linha;
             while (rodando && (linha = r.readLine()) != null) {
-                if (!linha.equals("==FIM==")) {
-                    bloco.append(linha).append('\n');
-                    continue;
-                }
-                int fps = calcular(bloco.toString());
-                bloco.setLength(0);
-                if (fps < 0) {
-                    postar("FPS --");
-                    if (++paradas >= 3) break;
+                if (linha.equals("==CAMADA==")) {
+                    melhor = Math.max(melhor, calcular(bloco.toString()));
+                    bloco.setLength(0);
+                } else if (linha.equals("==FIM==")) {
+                    if (melhor < 0) {
+                        postar("FPS --");
+                        if (++paradas >= 3) break;
+                    } else {
+                        paradas = 0;
+                        postar("FPS " + melhor);
+                    }
+                    melhor = -1;
                 } else {
-                    paradas = 0;
-                    postar("FPS " + fps);
+                    bloco.append(linha).append('\n');
                 }
             }
         } catch (Exception ignorado) {
@@ -266,12 +284,12 @@ public class FpsService extends Service {
         return "FPS " + Math.round(novos / segundos);
     }
 
-    // Escolhe a camada do jogo da lista; se não houver, a do app em primeiro plano
-    private String acharCamada() {
+    // Todas as camadas do(s) jogo(s) da lista; se não houver, as do app em primeiro plano
+    private List<String> acharCamadas() {
         String lista = comando("dumpsys SurfaceFlinger --list");
         Set<String> jogos = prefs.getStringSet("jogos", new HashSet<>());
-        String achada = escolher(lista, jogos);
-        if (achada != null) return achada;
+        List<String> achadas = escolher(lista, jogos);
+        if (!achadas.isEmpty()) return achadas;
         String foco = comando("dumpsys window | grep -m1 mCurrentFocus");
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(" ([\\w.]+)/").matcher(foco);
         if (m.find() && !m.group(1).equals(getPackageName())) {
@@ -279,26 +297,30 @@ public class FpsService extends Service {
             um.add(m.group(1));
             return escolher(lista, um);
         }
-        return null;
+        return achadas;
     }
 
-    private String escolher(String lista, Set<String> pacotes) {
-        String primeira = null;
+    private List<String> escolher(String lista, Set<String> pacotes) {
+        List<String> r = new ArrayList<>();
         for (String linha : lista.split("\n")) {
             String nome = linha.trim();
             if (nome.isEmpty() || nome.startsWith("Background for") || nome.startsWith("Bounds for")
-                    || nome.contains("ActivityRecord") || nome.contains("Task=")) continue;
+                    || nome.contains("ActivityRecord") || nome.contains("Task=")
+                    || nome.contains(getPackageName())) continue;
             for (String pacote : pacotes) {
-                if (!nome.contains(pacote)) continue;
-                if (nome.startsWith("SurfaceView")) return nome;
-                if (primeira == null) primeira = nome;
+                if (nome.contains(pacote) && r.size() < 8 && !r.contains(nome)) r.add(nome);
             }
         }
-        return primeira;
+        return r;
     }
 
     // Quadros mostrados no último segundo; -1 se a camada sumiu ou ficou parada
     private int calcular(String saidaTexto) {
+        return contar(saidaTexto, 1);
+    }
+
+    // coluna 0 = pedido, 1 = mostrado na tela, 2 = quadro pronto
+    static int contar(String saidaTexto, int coluna) {
         long maior = 0;
         java.util.List<Long> tempos = new java.util.ArrayList<>();
         String[] linhas = saidaTexto.split("\n");
@@ -306,7 +328,7 @@ public class FpsService extends Service {
             String[] c = linhas[i].trim().split("\\s+");
             if (c.length < 3) continue;
             try {
-                long t = Long.parseLong(c[1]);
+                long t = Long.parseLong(c[coluna]);
                 if (t <= 0 || t == Long.MAX_VALUE) continue;
                 tempos.add(t);
                 if (t > maior) maior = t;
