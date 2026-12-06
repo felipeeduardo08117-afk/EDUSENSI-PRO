@@ -9,12 +9,10 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
-import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.view.Display;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.WindowManager;
@@ -101,7 +99,7 @@ public class FpsService extends Service {
         janelas.addView(contador, posicao);
     }
 
-    // Conta os quadros mostrados entre duas leituras e divide pelo tempo real
+    // Conta os quadros (mostrados + descartados) entre duas leituras, sem limite
     private void medir() {
         MainActivity.executar("dumpsys SurfaceFlinger --timestats -clear -enable");
         Map<String, Integer> antes = new HashMap<>();
@@ -109,7 +107,7 @@ public class FpsService extends Service {
         while (rodando) {
             long agora = SystemClock.elapsedRealtimeNanos();
             String saida = MainActivity.executar("dumpsys SurfaceFlinger --timestats -dump"
-                    + " | grep -E 'layerName|totalFrames'");
+                    + " | grep -E 'layerName|totalFrames|droppedFrames'");
             Map<String, Integer> quadros = ler(saida);
             if (tempoAntes != 0) {
                 String texto = calcular(antes, quadros, (agora - tempoAntes) / 1e9);
@@ -120,7 +118,7 @@ public class FpsService extends Service {
             antes = quadros;
             tempoAntes = agora;
             try {
-                Thread.sleep(1000);
+                Thread.sleep(2000);
             } catch (InterruptedException e) {
                 break;
             }
@@ -137,7 +135,8 @@ public class FpsService extends Service {
             String chave = p[0].trim(), valor = p[1].trim();
             if (chave.equals("layerName")) {
                 camada = valor;
-            } else if (camada != null && chave.equals("totalFrames")) {
+            } else if (camada != null
+                    && (chave.equals("totalFrames") || chave.equals("droppedFrames"))) {
                 try {
                     mapa.merge(camada, Integer.parseInt(valor), Integer::sum);
                 } catch (NumberFormatException ignorado) {
@@ -166,16 +165,7 @@ public class FpsService extends Service {
             }
         }
         if (novos == 0) return "FPS --";
-        return "FPS " + Math.min(Math.round(novos / segundos), maximoDaTela());
-    }
-
-    private long maximoDaTela() {
-        float maximo = 60;
-        Display d = getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
-        for (Display.Mode m : d.getSupportedModes()) {
-            maximo = Math.max(maximo, m.getRefreshRate());
-        }
-        return Math.round(maximo);
+        return "FPS " + Math.round(novos / segundos);
     }
 
     @Override
