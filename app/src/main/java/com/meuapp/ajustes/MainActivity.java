@@ -22,6 +22,7 @@ import android.text.InputType;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.*;
 
 import java.io.BufferedReader;
@@ -328,6 +329,9 @@ public class MainActivity extends Activity {
         opcao("Modo desempenho", "Desliga economia de energia e bateria adaptável.", "energia",
                 "settings put global low_power 0; settings put global adaptive_battery_management_enabled 0; settings put system psm_switch 0",
                 "settings put global adaptive_battery_management_enabled 1");
+        botao("Driver gráfico por jogo", this::escolherJogoDriver);
+        TextView dDrv = texto("Prioridade de driver para o jogo escolhido. Só tem efeito se o aparelho tiver driver de jogo instalado. Use Turbo depois para reabrir o jogo.", 12);
+        dDrv.setTextColor(0xFF8A8A99);
         TextView d2 = texto("Bateria sem restrição fica no menu de cada jogo (toque no jogo).", 12);
         d2.setTextColor(0xFF8A8A99);
         botao("Restaurar tudo ao original agora", this::restaurarTudoAgora);
@@ -624,21 +628,72 @@ public class MainActivity extends Activity {
         }
     }
 
+    // Lista com ícone de cada app, para os diálogos de escolher jogo e suspender apps
+    private BaseAdapter adaptadorApps(List<String> pacotes, Map<String, String> nomes, boolean[] marcados) {
+        PackageManager pm = getPackageManager();
+        float densidade = getResources().getDisplayMetrics().density;
+        return new BaseAdapter() {
+            public int getCount() {
+                return pacotes.size();
+            }
+
+            public Object getItem(int i) {
+                return pacotes.get(i);
+            }
+
+            public long getItemId(int i) {
+                return i;
+            }
+
+            public View getView(int pos, View conv, ViewGroup pai) {
+                LinearLayout l = new LinearLayout(MainActivity.this);
+                l.setOrientation(LinearLayout.HORIZONTAL);
+                l.setGravity(Gravity.CENTER_VERTICAL);
+                int pad = (int) (16 * densidade);
+                l.setPadding(pad, pad, pad, pad);
+                ImageView icone = new ImageView(MainActivity.this);
+                int tam = (int) (40 * densidade);
+                icone.setLayoutParams(new LinearLayout.LayoutParams(tam, tam));
+                try {
+                    icone.setImageDrawable(pm.getApplicationIcon(pacotes.get(pos)));
+                } catch (Exception ignorado) {
+                }
+                TextView t = new TextView(MainActivity.this);
+                t.setText(nomes.get(pacotes.get(pos)));
+                t.setTextColor(Color.WHITE);
+                t.setTextSize(15);
+                LinearLayout.LayoutParams lt = new LinearLayout.LayoutParams(0, -2, 1);
+                lt.setMarginStart((int) (16 * densidade));
+                l.addView(icone);
+                l.addView(t, lt);
+                if (marcados != null) {
+                    CheckBox cx = new CheckBox(MainActivity.this);
+                    cx.setClickable(false);
+                    cx.setChecked(marcados[pos]);
+                    l.addView(cx);
+                }
+                return l;
+            }
+        };
+    }
+
     private void escolherApp() {
         Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        TreeMap<String, String> apps = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        TreeMap<String, String> nomePorPacote = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
             String pacote = r.activityInfo.packageName;
             if (!pacote.equals(getPackageName())) {
-                apps.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
+                nomePorPacote.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
             }
         }
-        String[] nomes = apps.keySet().toArray(new String[0]);
+        List<String> pacotes = new ArrayList<>(nomePorPacote.values());
+        Map<String, String> nomes = new HashMap<>();
+        for (String chave : nomePorPacote.keySet()) nomes.put(nomePorPacote.get(chave), chave.split("\n")[0]);
         new AlertDialog.Builder(this)
                 .setTitle("Escolha o jogo")
-                .setItems(nomes, (d, n) -> {
+                .setAdapter(adaptadorApps(pacotes, nomes, null), (d, n) -> {
                     Set<String> s = jogos();
-                    s.add(apps.get(nomes[n]));
+                    s.add(pacotes.get(n));
                     prefs.edit().putStringSet("jogos", s).apply();
                     mostrarJogos();
                 })
@@ -647,8 +702,26 @@ public class MainActivity extends Activity {
 
     private void mostrarJogos() {
         listaJogos.removeAllViews();
+        PackageManager pm = getPackageManager();
+        float densidade = getResources().getDisplayMetrics().density;
         for (String pacote : jogos()) {
-            listaJogos.addView(criarBotao(nome(pacote), () -> menuJogo(pacote)));
+            LinearLayout linha = linha();
+            linha.setGravity(Gravity.CENTER_VERTICAL);
+            int pad = (int) (8 * densidade);
+            linha.setPadding(0, pad, 0, pad);
+            ImageView icone = new ImageView(this);
+            int tam = (int) (32 * densidade);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(tam, tam);
+            lp.setMarginEnd((int) (12 * densidade));
+            icone.setLayoutParams(lp);
+            try {
+                icone.setImageDrawable(pm.getApplicationIcon(pacote));
+            } catch (Exception ignorado) {
+            }
+            linha.addView(icone);
+            Button b = criarBotao(nome(pacote), () -> menuJogo(pacote));
+            linha.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+            listaJogos.addView(linha);
         }
     }
 
@@ -724,6 +797,39 @@ public class MainActivity extends Activity {
                     : "settings put global " + chaves[i] + " " + novo));
         }
         return log.toString();
+    }
+
+    private void escolherJogoDriver() {
+        List<String> lista = new ArrayList<>(jogos());
+        if (lista.isEmpty()) {
+            aviso("Adicione um jogo em Meus jogos primeiro");
+            return;
+        }
+        String[] nomes = new String[lista.size()];
+        for (int i = 0; i < nomes.length; i++) nomes[i] = nome(lista.get(i));
+        new AlertDialog.Builder(this).setTitle("Escolha o jogo")
+                .setItems(nomes, (d, n) -> escolherDriver(lista.get(n))).show();
+    }
+
+    private void escolherDriver(String pacote) {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        int atual = prefs.getInt("drv_" + pacote, 0);
+        String[] op = {"Padrão", "Driver de jogo (mais prioridade)", "Driver do sistema"};
+        op[atual] = op[atual] + "  \u2713";
+        new AlertDialog.Builder(this).setTitle("Driver gráfico: " + nome(pacote))
+                .setItems(op, (d, n) -> fila.execute(() -> {
+                    String saida = driverAplicar(pacote, n);
+                    Set<String> ativos = new HashSet<>(prefs.getStringSet("drv_ativos", new HashSet<>()));
+                    if (n == 0) ativos.remove(pacote); else ativos.add(pacote);
+                    prefs.edit().putInt("drv_" + pacote, n).putStringSet("drv_ativos", ativos).apply();
+                    tela.post(() -> {
+                        log.setText("Driver de " + nome(pacote) + ": " + op[n] + "\n" + saida);
+                        aviso("Aplicado. Reabra o jogo (Turbo) para valer.");
+                    });
+                })).show();
     }
 
     private void restaurarTudoAgora() {
@@ -873,32 +979,45 @@ public class MainActivity extends Activity {
         rodar(cmd.toString());
     }
 
+    // Apps do sistema que pesam bastante e valem suspender, mesmo marcados como "sistema"
+    private static final Set<String> SISTEMA_PERMITIDO = new HashSet<>(Arrays.asList(
+            "com.android.vending", "com.android.chrome", "com.google.android.youtube"));
+
     private void escolherSuspensos() {
         String teclado = Settings.Secure.getString(getContentResolver(),
                 Settings.Secure.DEFAULT_INPUT_METHOD);
         Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        TreeMap<String, String> apps = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        TreeMap<String, String> nomePorPacote = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
             String pacote = r.activityInfo.packageName;
             boolean sistema = (r.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-            if (sistema || pacote.equals(getPackageName())
+            if ((sistema && !SISTEMA_PERMITIDO.contains(pacote)) || pacote.equals(getPackageName())
                     || pacote.equals("moe.shizuku.privileged.api")
                     || (teclado != null && teclado.startsWith(pacote + "/"))
                     || jogos().contains(pacote)) {
                 continue;
             }
-            apps.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
+            nomePorPacote.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
         }
-        String[] nomes = apps.keySet().toArray(new String[0]);
-        boolean[] marcados = new boolean[nomes.length];
+        List<String> pacotes = new ArrayList<>(nomePorPacote.values());
+        Map<String, String> nomes = new HashMap<>();
+        for (String chave : nomePorPacote.keySet()) nomes.put(nomePorPacote.get(chave), chave.split("\n")[0]);
+        boolean[] marcados = new boolean[pacotes.size()];
+        ListView lv = new ListView(this);
+        BaseAdapter ad = adaptadorApps(pacotes, nomes, marcados);
+        lv.setAdapter(ad);
+        lv.setOnItemClickListener((pai, v, pos, id) -> {
+            marcados[pos] = !marcados[pos];
+            ad.notifyDataSetChanged();
+        });
         new AlertDialog.Builder(this)
                 .setTitle("Suspender quais apps?")
-                .setMultiChoiceItems(nomes, marcados, (d, n, m) -> marcados[n] = m)
+                .setView(lv)
                 .setPositiveButton("Suspender", (d, w) -> {
                     StringBuilder cmd = new StringBuilder();
-                    for (int n = 0; n < nomes.length; n++) {
+                    for (int n = 0; n < pacotes.size(); n++) {
                         if (marcados[n]) {
-                            cmd.append("pm suspend --user 0 ").append(apps.get(nomes[n])).append("; ");
+                            cmd.append("pm suspend --user 0 ").append(pacotes.get(n)).append("; ");
                         }
                     }
                     if (cmd.length() > 0) rodar(cmd.toString());
