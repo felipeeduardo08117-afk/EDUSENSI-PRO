@@ -123,6 +123,16 @@ public class LimpezaService extends Service {
         }
         e.remove("drv_ativos");
 
+        if (p.contains("gamut_original")) {
+            String gamutOriginal = p.getString("gamut_original", "");
+            String modoOriginal = p.getString("modo_cor_original", "");
+            if (gamutOriginal.matches("\\d+"))
+                c.append("settings put system lcd_color_gamut ").append(gamutOriginal).append("; ");
+            if (modoOriginal.matches("\\d+"))
+                c.append("settings put system display_color_mode ").append(modoOriginal).append("; ");
+            e.remove("gamut_original").remove("modo_cor_original");
+        }
+
         String foco = "";
         boolean temDownscale = false;
         for (String chave : p.getAll().keySet()) {
