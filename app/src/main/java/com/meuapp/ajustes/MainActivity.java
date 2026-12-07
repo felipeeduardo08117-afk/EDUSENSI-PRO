@@ -1695,32 +1695,31 @@ public class MainActivity extends Activity {
             aviso("Ative o Shizuku primeiro");
             return;
         }
-        String valor = String.format(Locale.US, "%.2f", pct / 100f);
-        String base = "service call SurfaceFlinger 1022 f " + valor;
+        // Ganho por canal (R,G,B). 100% = 1.0 (sem mudar). Acima disso, mais vivo (e um pouco mais claro).
+        String ganho = String.format(Locale.US, "%.2f", pct / 100f);
+        String matriz = "service call SurfaceFlinger 1015 i32 1 f " + ganho + " f 0 f 0 f 0"
+                + " f 0 f " + ganho + " f 0 f 0"
+                + " f 0 f 0 f " + ganho + " f 0";
+        String antigo = "service call SurfaceFlinger 1022 f " + ganho;
         fila.execute(() -> {
-            String cmd;
-            String saida;
-            boolean aceito;
-            if (root) {
-                cmd = "su -c '" + base + "'";
-                saida = executar(cmd);
-                aceito = saida.contains("Parcel(00000000");
-            } else {
-                // 1º: serviço de cores do Android; 2º: SurfaceFlinger direto
-                cmd = "cmd color_display set-saturation " + pct;
-                saida = executar(cmd);
-                aceito = !(saida.contains("xception") || saida.contains("rror")
-                        || saida.contains("nvalid") || saida.contains("must"));
-                if (!aceito) {
-                    String extra = executar(base);
-                    saida += "\n" + extra;
-                    aceito = extra.contains("Parcel(00000000");
-                }
+            String cmd = root ? "su -c '" + matriz + "'" : matriz;
+            String saida = executar(cmd);
+            boolean aceito = saida.contains("Parcel(00000000");
+            if (!aceito && !root) {
+                // 2ª tentativa: comando antigo (também costuma ser recusado sem root)
+                String extra = executar(antigo);
+                saida += "\n" + extra;
+                aceito = extra.contains("Parcel(00000000");
+                cmd = cmd + " / " + antigo;
             }
-            String msg = aceito
-                    ? "Pedido aceito (" + pct + "%). Olhe a tela: se não mudou, o aparelho ignorou."
+            // Confere de verdade o que a tela está usando agora, em vez de confiar só na resposta do comando
+            String confirma = executar("dumpsys SurfaceFlinger | grep -m 1 'colorTransformMatrix='");
+            final String saidaFinal = saida + "\n" + confirma;
+            final boolean aceitoFinal = aceito;
+            final String cmdFinal = cmd;
+            final String msg = aceitoFinal
+                    ? "Pedido aceito (" + pct + "%). Confira a linha \"colorTransformMatrix\" no log: se continuar 1,0,0/0,1,0/0,0,1, o aparelho ignorou mesmo aceitando o comando."
                     : "O sistema recusou" + (root ? " (sem root neste aparelho?)" : " pelo Shizuku");
-            final String saidaFinal = saida, cmdFinal = cmd;
             tela.post(() -> {
                 log.setText("> " + cmdFinal + "\n" + saidaFinal + "\n" + msg);
                 aviso(msg);
