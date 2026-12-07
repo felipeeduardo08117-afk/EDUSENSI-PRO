@@ -32,6 +32,7 @@ public class LimpezaService extends Service {
                 + "settings put global animator_duration_scale 1.0; ");
         DESLIGAR.put("energia", "settings put global adaptive_battery_management_enabled 1; ");
         DESLIGAR.put("fixo", "cmd power set-fixed-performance-mode-enabled false; ");
+        DESLIGAR.put("freezer", "settings delete global cached_apps_freezer; ");
         DESLIGAR.put("blur", "settings put global disable_window_blurs 0; ");
         DESLIGAR.put("logativ", "settings put global activity_starts_logging_enabled 1; ");
         DESLIGAR.put("looper", "cmd looper_stats enable; ");
@@ -108,6 +109,13 @@ public class LimpezaService extends Service {
             e.putBoolean("bat_" + pacote, false);
         }
         e.remove("bat_ativos");
+        Set<String> suspensos = new HashSet<>(p.getStringSet("susp_ativos", new HashSet<>()));
+        for (String pacote : suspensos) {
+            c.append("pm unsuspend --user 0 ").append(pacote).append("; ");
+        }
+        e.remove("susp_ativos");
+        e.putBoolean("opt_boosterkill", false);
+        e.putBoolean("opt_espera_outros", false);
         Set<String> drivers = new HashSet<>(p.getStringSet("drv_ativos", new HashSet<>()));
         for (String pacote : drivers) {
             MainActivity.driverAplicar(pacote, 0);
