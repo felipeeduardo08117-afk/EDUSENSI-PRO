@@ -1689,39 +1689,41 @@ public class MainActivity extends Activity {
         marcarDown();
     }
 
-    // Saturação acima do normal pelo SurfaceFlinger; só funciona se o sistema aceitar
+    // Saturação acima do normal: NÃO é mais via SurfaceFlinger (confirmado bloqueado sem root neste aparelho).
+    // É via ajuste do próprio painel (lcd_color_gamut / display_color_mode), que é o que apps como o do JC usam
+    // nos valores sem root — são chaves de "settings put system", que o shell/Shizuku já pode escrever.
     private void saturar(boolean root, int pct) {
         if (!pronto()) {
             aviso("Ative o Shizuku primeiro");
             return;
         }
-        // Ganho por canal (R,G,B). 100% = 1.0 (sem mudar). Acima disso, mais vivo (e um pouco mais claro).
-        String ganho = String.format(Locale.US, "%.2f", pct / 100f);
-        String matriz = "service call SurfaceFlinger 1015 i32 1 f " + ganho + " f 0 f 0 f 0"
-                + " f 0 f " + ganho + " f 0 f 0"
-                + " f 0 f 0 f " + ganho + " f 0";
-        String antigo = "service call SurfaceFlinger 1022 f " + ganho;
         fila.execute(() -> {
-            String cmd = root ? "su -c '" + matriz + "'" : matriz;
-            String saida = executar(cmd);
-            boolean aceito = saida.contains("Parcel(00000000");
-            if (!aceito && !root) {
-                // 2ª tentativa: comando antigo (também costuma ser recusado sem root)
-                String extra = executar(antigo);
-                saida += "\n" + extra;
-                aceito = extra.contains("Parcel(00000000");
-                cmd = cmd + " / " + antigo;
+            // Guarda o valor original uma única vez, pra sempre dar pra voltar ao normal
+            if (!prefs.contains("gamut_original")) {
+                String gamutOriginal = executar("settings get system lcd_color_gamut").trim();
+                String modoOriginal = executar("settings get system display_color_mode").trim();
+                prefs.edit().putString("gamut_original", gamutOriginal)
+                        .putString("modo_cor_original", modoOriginal).apply();
             }
-            // Confere de verdade o que a tela está usando agora, em vez de confiar só na resposta do comando
-            String confirma = executar("dumpsys SurfaceFlinger | grep -m 1 'colorTransformMatrix='");
-            final String saidaFinal = saida + "\n" + confirma;
-            final boolean aceitoFinal = aceito;
-            final String cmdFinal = cmd;
-            final String msg = aceitoFinal
-                    ? "Pedido aceito (" + pct + "%). Confira a linha \"colorTransformMatrix\" no log: se continuar 1,0,0/0,1,0/0,0,1, o aparelho ignorou mesmo aceitando o comando."
-                    : "O sistema recusou" + (root ? " (sem root neste aparelho?)" : " pelo Shizuku");
+            // 100% = painel normal. Acima disso, tenta o gamut mais largo do painel (mais vívido).
+            int gamut = pct > 130 ? 2 : (pct > 100 ? 1 : 0);
+            StringBuilder cmd = new StringBuilder();
+            cmd.append("settings put system lcd_color_gamut ").append(gamut).append("; ");
+            if (pct > 100) cmd.append("settings put system display_color_mode 259; ");
+            else if (prefs.contains("modo_cor_original"))
+                cmd.append("settings put system display_color_mode ")
+                        .append(prefs.getString("modo_cor_original", "0")).append("; ");
+            String prefixo = root ? "su -c '" : "";
+            String sufixo = root ? "'" : "";
+            String cmdFinal = prefixo + cmd + sufixo;
+            String saida = executar(cmdFinal);
+            String gamutDepois = executar("settings get system lcd_color_gamut").trim();
+            String modoDepois = executar("settings get system display_color_mode").trim();
+            String msg = "Painel agora: gamut=" + gamutDepois + ", modo=" + modoDepois
+                    + ". Olhe a tela: as cores mudaram? Se os dois valores continuarem iguais ao original, "
+                    + "esse aparelho não tem esses ajustes de painel (não é Samsung, ou a Samsung bloqueou neste modelo).";
             tela.post(() -> {
-                log.setText("> " + cmdFinal + "\n" + saidaFinal + "\n" + msg);
+                log.setText("> " + cmdFinal + "\n" + saida + "\ngamut=" + gamutDepois + " modo=" + modoDepois);
                 aviso(msg);
             });
         });
