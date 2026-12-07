@@ -314,9 +314,14 @@ public class FpsService extends Service {
         return r;
     }
 
-    // Quadros mostrados no último segundo; -1 se a camada sumiu ou ficou parada
+    // Quadros mostrados no último segundo; -1 se a camada sumiu ou ficou parada.
+    // Usa a maior entre "mostrado na tela" e "quadro pronto": a tela só exibe no ritmo do
+    // Hz, mas o jogo pode preparar quadros mais rápido que isso (é o que apps como o
+    // GPU Watch contam como "swap").
     private int calcular(String saidaTexto) {
-        return contar(saidaTexto, 1);
+        int tela = contar(saidaTexto, 1);
+        int pronto = contar(saidaTexto, 2);
+        return Math.max(tela, pronto);
     }
 
     // coluna 0 = pedido, 1 = mostrado na tela, 2 = quadro pronto
