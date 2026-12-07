@@ -43,6 +43,8 @@ public class MainActivity extends Activity {
     private final Handler tela = new Handler(Looper.getMainLooper());
     private final List<View> controles = new ArrayList<>();
     private LinearLayout processosLista;
+    private LinearLayout mapeadoresLista;
+    private static final String[] PALAVRAS_MAPEADOR = {"mouse", "mapeador", "mapper", "keymap", "octopus", "panda"};
     private final List<String> procPacotes = new ArrayList<>();
     private boolean[] procMarcados = new boolean[0];
     private static final String[] BOOSTERS = {
@@ -136,7 +138,7 @@ public class MainActivity extends Activity {
         paginas.setPadding(0, 0, 0, 80);
         scroll.addView(paginas);
 
-        String[] nomes = {"Tela", "Toque", "Mobilador", "Processos", "Turbo"};
+        String[] nomes = {"Tela", "Mobilador", "Processos", "Turbo"};
         LinearLayout[] pagina = new LinearLayout[nomes.length];
         Button[] aba = new Button[nomes.length];
         float densidadeAba = getResources().getDisplayMetrics().density;
@@ -253,12 +255,6 @@ public class MainActivity extends Activity {
         TextView infoHz = texto("Seu celular aceita: " + taxasDaTela() + ". 60 = padrão. 120 = adaptável (sobe e desce). Máximo = trava no mais alto.", 12);
         infoHz.setTextColor(0xFF8A8A99);
 
-        cartao(pagina[0], "Saturação (reduzir)");
-        barra(0, 100, 100, " %", v -> rodar("cmd color_display set-saturation " + v));
-        texto("100% é o normal. Sem root só dá para reduzir.", 12);
-        raiz.addView(criarBotao("Abrir configurações de tela",
-                () -> startActivity(new Intent(Settings.ACTION_DISPLAY_SETTINGS))));
-
         cartao(pagina[0], "Saturação turbo");
         TextView avisoSat = texto("Aumenta as cores da tela toda, não só do jogo. Experimental: o aparelho pode recusar. Dura até reiniciar.", 12);
         avisoSat.setTextColor(0xFF8A8A99);
@@ -279,27 +275,35 @@ public class MainActivity extends Activity {
             saturar(true, 100);
         });
 
-        cartao(pagina[1], "Atraso do manter pressionado");
+        cartao(pagina[0], "Atraso do manter pressionado");
         grade(new String[]{"0,3 s", "0,5 s"}, new int[]{300, 500}, this::atraso);
         grade(new String[]{"1 s", "1,5 s"}, new int[]{1000, 1500}, this::atraso);
         texto("Personalizar", 14);
         barra(200, 1500, 300, " ms", this::atraso);
 
-        cartao(pagina[1], "Velocidade do ponteiro");
+        cartao(pagina[0], "Velocidade do ponteiro");
         barra(-7, 7, 0, "", v -> rodar("settings put system pointer_speed " + v));
 
-        cartao(pagina[1], "Velocidade de rolagem");
+        cartao(pagina[0], "Velocidade de rolagem");
         texto("Cada marca usa um nome diferente. Toque abaixo e mande um print do resultado.", 12);
         botao("Detectar ajustes do mouse", () -> rodar(
                 "for t in system secure global; do echo [$t]; settings list $t | grep -iE 'scroll|mouse|pointer|wheel'; done; true"));
 
-        cartao(pagina[2], "Meus jogos");
+        cartao(pagina[1], "Meus jogos");
         botao("Adicionar jogo", this::escolherApp);
         listaJogos = new LinearLayout(this);
         listaJogos.setOrientation(LinearLayout.VERTICAL);
         raiz.addView(listaJogos);
 
-        cartao(pagina[2], "Contador de FPS");
+        cartao(pagina[1], "Mapeadores");
+        TextView mapInfo = texto("Apps de mapear tela para controle instalados no celular, tipo GG Mouse Pro, Octopus ou Panda Mouse.", 12);
+        mapInfo.setTextColor(0xFF8A8A99);
+        botao("Atualizar lista", this::atualizarMapeadores);
+        mapeadoresLista = new LinearLayout(this);
+        mapeadoresLista.setOrientation(LinearLayout.VERTICAL);
+        raiz.addView(mapeadoresLista);
+
+        cartao(pagina[1], "Contador de FPS");
         botao("Ligar contador", this::ligarFps);
         raiz.addView(criarBotao("Desligar contador",
                 () -> stopService(new Intent(this, FpsService.class))));
@@ -310,7 +314,7 @@ public class MainActivity extends Activity {
         });
         texto("Arraste o contador com o dedo para qualquer lugar da tela.", 12);
 
-        cartao(pagina[2], "Resolução do jogo (gráficos)");
+        cartao(pagina[1], "Resolução do jogo (gráficos)");
         TextView avisoDown = texto("Deixa só a imagem do jogo mais pixelada ao abrir por aqui (Jogar ou Turbo). Não mexe em DPI, largura mínima nem na tela.", 12);
         avisoDown.setTextColor(0xFF8A8A99);
         LinearLayout segD = linha();
@@ -334,7 +338,7 @@ public class MainActivity extends Activity {
         }
         marcarDown();
 
-        cartao(pagina[2], "Desempenho");
+        cartao(pagina[1], "Desempenho");
         TextView d1 = texto("Ligue o que quiser. Cada opção pode ser desligada depois.", 12);
         d1.setTextColor(0xFF8A8A99);
         opcao("Reduzir animações de tela", "Desliga as animações do sistema.", "anim",
@@ -358,7 +362,7 @@ public class MainActivity extends Activity {
         d3.setTextColor(0xFF8A8A99);
 
 
-        cartao(pagina[3], "Processos (CPU e RAM)");
+        cartao(pagina[2], "Processos (CPU e RAM)");
         TextView pInfo = texto("Mostra os apps que mais usam processador e RAM agora. Fechar aqui é igual a fechar pelo botão Recentes; suspender impede o app de rodar até você fechar o Edusensi.", 12);
         pInfo.setTextColor(0xFF8A8A99);
         botao("Atualizar lista", this::atualizarProcessos);
@@ -371,19 +375,19 @@ public class MainActivity extends Activity {
         pInfo2.setTextColor(0xFF8A8A99);
         botao("Limpar RAM do sistema", () -> rodarComRam("pm trim-caches 999G; am kill-all", "Limpeza de RAM"));
 
-        cartao(pagina[4], "Limpeza");
+        cartao(pagina[3], "Limpeza");
         botao("Limpar cache de todos os apps",
                 () -> rodar("pm trim-caches 999G && echo Cache limpo"));
         botao("Fechar apps em segundo plano",
                 () -> rodar("am kill-all && echo Apps em segundo plano fechados"));
 
-        cartao(pagina[4], "Suspender apps");
+        cartao(pagina[3], "Suspender apps");
         texto("App suspenso não abre nem notifica até ser reativado.", 12);
         botao("Escolher apps para suspender", this::escolherSuspensos);
         botao("Reativar todos os apps", () -> rodar(
                 "for p in $(pm list packages -3 | cut -d: -f2); do pm unsuspend $p >/dev/null; done; echo Apps reativados"));
 
-        cartao(pagina[4], "Máximo desempenho");
+        cartao(pagina[3], "Máximo desempenho");
         texto("Na aba Mobilador, toque no jogo e escolha Turbo. Ele libera o limite de 60 FPS do Android 15+ e usa a taxa da aba Tela (padrão 120 Hz; Auto não mexe).", 12);
         botao("Compilar meus jogos (demora, faça 1 vez)", this::compilarJogos);
 
@@ -1311,6 +1315,70 @@ public class MainActivity extends Activity {
             prefs.edit().putStringSet("susp_ativos", ativos).apply();
         }
         rodarComRam(cmd.toString(), suspender ? "Suspensão" : "Fechamento");
+    }
+
+    // Procura apps de mapear tela/mouse já instalados (pelo nome, já que cada um tem um pacote diferente)
+    private void atualizarMapeadores() {
+        aviso("Procurando mapeadores instalados...");
+        fila.execute(() -> {
+            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            PackageManager pm = getPackageManager();
+            TreeMap<String, String> achados = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            for (ResolveInfo r : pm.queryIntentActivities(i, 0)) {
+                String pacote = r.activityInfo.packageName;
+                if (pacote.equals(getPackageName())) continue;
+                String rotulo = r.loadLabel(pm).toString();
+                String rotuloMin = rotulo.toLowerCase(Locale.ROOT);
+                boolean bate = false;
+                for (String palavra : PALAVRAS_MAPEADOR) {
+                    if (rotuloMin.contains(palavra)) {
+                        bate = true;
+                        break;
+                    }
+                }
+                if (bate) achados.put(rotulo + "\n" + pacote, pacote);
+            }
+            List<String> pacotes = new ArrayList<>(achados.values());
+            Map<String, String> nomes = new HashMap<>();
+            for (String chave : achados.keySet()) nomes.put(achados.get(chave), chave.split("\n")[0]);
+            Map<String, Drawable> icones = carregarIcones(pacotes);
+            tela.post(() -> montarMapeadores(pacotes, nomes, icones));
+        });
+    }
+
+    private void montarMapeadores(List<String> pacotes, Map<String, String> nomes, Map<String, Drawable> icones) {
+        mapeadoresLista.removeAllViews();
+        if (pacotes.isEmpty()) {
+            TextView vazio = new TextView(this);
+            vazio.setText("Nenhum mapeador encontrado neste celular.");
+            vazio.setTextSize(13);
+            vazio.setTextColor(0xFF8A8A99);
+            vazio.setPadding(0, 8, 0, 8);
+            mapeadoresLista.addView(vazio);
+            return;
+        }
+        float densidade = getResources().getDisplayMetrics().density;
+        PackageManager pm = getPackageManager();
+        for (String pac : pacotes) {
+            LinearLayout linhaApp = linha();
+            linhaApp.setGravity(Gravity.CENTER_VERTICAL);
+            int pad = (int) (8 * densidade);
+            linhaApp.setPadding(0, pad, 0, pad);
+            ImageView icone = new ImageView(this);
+            int tam = (int) (32 * densidade);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(tam, tam);
+            lp.setMarginEnd((int) (12 * densidade));
+            icone.setLayoutParams(lp);
+            icone.setImageDrawable(icones.get(pac));
+            linhaApp.addView(icone);
+            Button b = criarBotao(nomes.get(pac), () -> {
+                Intent abrir = pm.getLaunchIntentForPackage(pac);
+                if (abrir != null) startActivity(abrir);
+                else aviso("Não consegui abrir esse app");
+            });
+            linhaApp.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+            mapeadoresLista.addView(linhaApp);
+        }
     }
 
     private boolean appInstalado(String pacote) {
