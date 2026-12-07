@@ -369,7 +369,7 @@ public class MainActivity extends Activity {
         botao("Suspender selecionados", () -> acaoProcessos(true));
         TextView pInfo2 = texto("Suspender volta ao normal sozinho quando você fecha o Edusensi.", 12);
         pInfo2.setTextColor(0xFF8A8A99);
-        botao("Limpar RAM do sistema", () -> rodar("pm trim-caches 999G; am kill-all; echo RAM limpa"));
+        botao("Limpar RAM do sistema", () -> rodarComRam("pm trim-caches 999G; am kill-all", "Limpeza de RAM"));
 
         cartao(pagina[4], "Limpeza");
         botao("Limpar cache de todos os apps",
@@ -491,6 +491,41 @@ public class MainActivity extends Activity {
                 String[].class, String[].class, String.class);
         m.setAccessible(true);
         return (Process) m.invoke(null, new String[]{"sh", "-c", script}, null, null);
+    }
+
+    // Mede quanta RAM estava livre antes e depois de um comando, para mostrar o que liberou
+    private long memDisponivelKb() {
+        String saida = executar("cat /proc/meminfo | grep MemAvailable");
+        Matcher m = Pattern.compile("(\\d+)").matcher(saida);
+        return m.find() ? Long.parseLong(m.group(1)) : -1;
+    }
+
+    private void rodarComRam(String cmd, String tituloAcao) {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        fila.execute(() -> {
+            long antes = memDisponivelKb();
+            String saida = executar(cmd);
+            try {
+                Thread.sleep(800);
+            } catch (InterruptedException ignorado) {
+            }
+            long depois = memDisponivelKb();
+            String resumo;
+            if (antes >= 0 && depois >= 0) {
+                long liberadoMb = Math.max(0, (depois - antes) / 1024);
+                resumo = tituloAcao + ": liberou aproximadamente " + liberadoMb + " MB de RAM";
+            } else {
+                resumo = tituloAcao + " feito.";
+            }
+            final String saidaFinal = saida, resumoFinal = resumo;
+            tela.post(() -> {
+                log.setText("> " + cmd + "\n" + (saidaFinal.isEmpty() ? "OK" : saidaFinal) + "\n" + resumoFinal);
+                aviso(resumoFinal);
+            });
+        });
     }
 
     private void rodar(String cmd) {
@@ -733,6 +768,7 @@ public class MainActivity extends Activity {
                         cx = new CheckBox(MainActivity.this);
                         cx.setClickable(false);
                         cx.setFocusable(false);
+                        cx.setButtonTintList(ColorStateList.valueOf(Color.WHITE));
                         l.addView(cx);
                     } else {
                         cx = null;
@@ -1108,8 +1144,7 @@ public class MainActivity extends Activity {
                                 Set<String> ativos = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
                                 ativos.addAll(escolhidos);
                                 prefs.edit().putStringSet("susp_ativos", ativos).apply();
-                                rodar(cmd.toString());
-                                aviso("Fechados e suspensos. Voltam ao normal ao fechar o Edusensi.");
+                                rodarComRam(cmd.toString(), "Fechados e suspensos");
                             }
                         })
                         .setNegativeButton("Cancelar", null)
@@ -1176,13 +1211,15 @@ public class MainActivity extends Activity {
                 long r = ram.getOrDefault(pac, 0L);
                 subs.put(pac, String.format(Locale.US, "CPU %.0f%%  \u2022  RAM %d MB", c, r / 1024));
             }
+            Map<String, Long> ramTop = new HashMap<>();
+            for (String pac : top) ramTop.put(pac, ram.getOrDefault(pac, 0L));
             Map<String, Drawable> icones = carregarIcones(top);
-            tela.post(() -> montarProcessos(top, nomes, subs, icones));
+            tela.post(() -> montarProcessos(top, nomes, subs, ramTop, icones));
         });
     }
 
     private void montarProcessos(List<String> pacotes, Map<String, String> nomes, Map<String, String> subs,
-                                  Map<String, Drawable> icones) {
+                                  Map<String, Long> ramKb, Map<String, Drawable> icones) {
         procPacotes.clear();
         procPacotes.addAll(pacotes);
         procMarcados = new boolean[pacotes.size()];
@@ -1192,6 +1229,8 @@ public class MainActivity extends Activity {
             return;
         }
         float densidade = getResources().getDisplayMetrics().density;
+        long maiorRam = 0;
+        for (long v : ramKb.values()) if (v > maiorRam) maiorRam = v;
         for (int idx = 0; idx < pacotes.size(); idx++) {
             int pos = idx;
             String pac = pacotes.get(idx);
@@ -1208,14 +1247,35 @@ public class MainActivity extends Activity {
             linhaApp.addView(icone);
             LinearLayout textos = new LinearLayout(this);
             textos.setOrientation(LinearLayout.VERTICAL);
-            TextView t = texto(nomes.get(pac), 14);
+            TextView t = new TextView(this);
+            t.setText(nomes.get(pac));
+            t.setTextSize(14);
             t.setTextColor(Color.WHITE);
-            TextView sub = texto(subs.get(pac), 12);
+            TextView sub = new TextView(this);
+            sub.setText(subs.get(pac));
+            sub.setTextSize(12);
             sub.setTextColor(0xFF8A8A99);
             textos.addView(t);
             textos.addView(sub);
+            long usoRam = ramKb.getOrDefault(pac, 0L);
+            if (maiorRam > 0) {
+                LinearLayout barra = new LinearLayout(this);
+                int alturaBarra = Math.max(1, (int) (4 * densidade));
+                LinearLayout.LayoutParams lpBarra = new LinearLayout.LayoutParams(-1, alturaBarra);
+                lpBarra.topMargin = (int) (4 * densidade);
+                barra.setLayoutParams(lpBarra);
+                View cheia = new View(this);
+                cheia.setBackgroundColor(DESTAQUE);
+                View vazia = new View(this);
+                vazia.setBackgroundColor(0xFF2D2D3D);
+                long resto = Math.max(0, maiorRam - usoRam);
+                barra.addView(cheia, new LinearLayout.LayoutParams(0, -1, Math.max(1, usoRam)));
+                if (resto > 0) barra.addView(vazia, new LinearLayout.LayoutParams(0, -1, resto));
+                textos.addView(barra);
+            }
             linhaApp.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
             CheckBox cx = new CheckBox(this);
+            cx.setButtonTintList(ColorStateList.valueOf(Color.WHITE));
             cx.setOnCheckedChangeListener((btn, marcado) -> procMarcados[pos] = marcado);
             linhaApp.addView(cx);
             processosLista.addView(linhaApp);
@@ -1245,8 +1305,7 @@ public class MainActivity extends Activity {
             ativos.addAll(escolhidos);
             prefs.edit().putStringSet("susp_ativos", ativos).apply();
         }
-        rodar(cmd.toString());
-        aviso(suspender ? "Suspensos. Voltam ao normal ao fechar o Edusensi." : "Fechados agora.");
+        rodarComRam(cmd.toString(), suspender ? "Suspensão" : "Fechamento");
     }
 
     private boolean appInstalado(String pacote) {
