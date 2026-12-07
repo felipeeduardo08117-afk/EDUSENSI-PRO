@@ -1225,7 +1225,12 @@ public class MainActivity extends Activity {
         procMarcados = new boolean[pacotes.size()];
         processosLista.removeAllViews();
         if (pacotes.isEmpty()) {
-            processosLista.addView(texto("Nenhum app pesado encontrado agora.", 13));
+            TextView vazio = new TextView(this);
+            vazio.setText("Nenhum app pesado encontrado agora.");
+            vazio.setTextSize(13);
+            vazio.setTextColor(Color.WHITE);
+            vazio.setPadding(0, 8, 0, 8);
+            processosLista.addView(vazio);
             return;
         }
         float densidade = getResources().getDisplayMetrics().density;
