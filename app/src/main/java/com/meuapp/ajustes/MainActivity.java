@@ -294,7 +294,6 @@ public class MainActivity extends Activity {
             if (FpsService.ligado) ligarFps();
         });
         texto("Arraste o contador com o dedo para qualquer lugar da tela.", 12);
-        botao("Diagnóstico do contador", this::diagnosticoFps);
 
         cartao(pagina[2], "Resolução do jogo (gráficos)");
         TextView avisoDown = texto("Deixa só a imagem do jogo mais pixelada ao abrir por aqui (Jogar ou Turbo). Não mexe em DPI, largura mínima nem na tela.", 12);
@@ -406,6 +405,10 @@ public class MainActivity extends Activity {
         for (View v : controles) v.setEnabled(ok);
         if (ok) {
             lerLargura();
+            if (!prefs.getBoolean("limpou_v25", false)) {
+                prefs.edit().putBoolean("limpou_v25", true).apply();
+                fila.execute(() -> executar("setprop debug.graphics.game_default_frame_rate.disabled false"));
+            }
             if (!prefs.getBoolean("limpou_v24", false)) {
                 final boolean estavaScan = prefs.getBoolean("opt_scan", false);
                 prefs.edit().putBoolean("limpou_v24", true).putBoolean("opt_blur", false)
@@ -723,41 +726,6 @@ public class MainActivity extends Activity {
         return log.toString();
     }
 
-    // Mostra no log cada camada do jogo e quantos quadros ela entrega (para conferir o contador)
-    private void diagnosticoFps() {
-        if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
-            return;
-        }
-        aviso("Abra o jogo agora. A leitura é feita em 10 segundos.");
-        fila.execute(() -> {
-            try {
-                Thread.sleep(10000);
-            } catch (InterruptedException ignorado) {
-            }
-            StringBuilder r = new StringBuilder("Diagnóstico do contador\n");
-            String lista = executar("dumpsys SurfaceFlinger --list");
-            Set<String> js = jogos();
-            int n = 0;
-            for (String linha : lista.split("\n")) {
-                String nome = linha.trim();
-                boolean serve = false;
-                for (String j : js) if (nome.contains(j)) serve = true;
-                if (!serve || nome.contains("ActivityRecord") || nome.contains("Task=")
-                        || nome.startsWith("Background") || nome.startsWith("Bounds")) continue;
-                String lat = executar("dumpsys SurfaceFlinger --latency '" + nome.replaceAll("#\\d+$", "") + "'");
-                r.append(nome).append("\n  tela ").append(FpsService.contar(lat, 1))
-                        .append(" | pronto ").append(FpsService.contar(lat, 2))
-                        .append(" | pedido ").append(FpsService.contar(lat, 0)).append("\n");
-                if (++n >= 8) break;
-            }
-            if (n == 0) r.append("Nenhuma camada de jogo achada. Abra o jogo e tente de novo.\n");
-            r.append("Taxa da tela: ").append(executar("dumpsys display | grep -m1 -o 'mActiveSf[^,]*\\|fps=[0-9.]*'"));
-            final String texto = r.toString();
-            tela.post(() -> log.setText(texto));
-        });
-    }
-
     private void restaurarTudoAgora() {
         if (!pronto()) {
             aviso("Ative o Shizuku primeiro");
@@ -976,7 +944,7 @@ public class MainActivity extends Activity {
             if (turbo) {
                 cmd.append("am force-stop ").append(pacote).append("; ");
             }
-            int hzSalvo = prefs.getInt("hz", turbo ? 999 : 0);
+            int hzSalvo = prefs.getInt("hz", 0);
             if (hzSalvo > 0) {
                 guardarModoOriginal();
                 cmd.append(comandoHz(hzSalvo));
@@ -988,12 +956,8 @@ public class MainActivity extends Activity {
             }
             if (bat) cmd.append(comandoBateria(pacote, true));
             if (turbo) {
-                cmd.append("setprop debug.graphics.game_default_frame_rate.disabled true; ")
-                        .append("am kill-all; ")
-                        .append("am set-standby-bucket ").append(pacote).append(" active; ");
-                if (Build.VERSION.SDK_INT >= 31) {
-                    cmd.append("cmd game mode performance ").append(pacote).append("; ");
-                }
+                // Turbo enxuto: só o que não mexe no jeito que o jogo desenha
+                cmd.append("am set-standby-bucket ").append(pacote).append(" active; ");
             }
             // Mudar o downscale reinicia o app (é o Android que faz); se já está igual, não mexe
             boolean mudaDown = !down.isEmpty() && Build.VERSION.SDK_INT >= 31
