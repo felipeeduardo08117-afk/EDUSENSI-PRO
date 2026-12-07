@@ -649,6 +649,7 @@ public class MainActivity extends Activity {
                 LinearLayout l = new LinearLayout(MainActivity.this);
                 l.setOrientation(LinearLayout.HORIZONTAL);
                 l.setGravity(Gravity.CENTER_VERTICAL);
+                l.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
                 int pad = (int) (16 * densidade);
                 l.setPadding(pad, pad, pad, pad);
                 ImageView icone = new ImageView(MainActivity.this);
@@ -669,6 +670,7 @@ public class MainActivity extends Activity {
                 if (marcados != null) {
                     CheckBox cx = new CheckBox(MainActivity.this);
                     cx.setClickable(false);
+                    cx.setFocusable(false);
                     cx.setChecked(marcados[pos]);
                     l.addView(cx);
                 }
@@ -678,26 +680,29 @@ public class MainActivity extends Activity {
     }
 
     private void escolherApp() {
-        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        TreeMap<String, String> nomePorPacote = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
-            String pacote = r.activityInfo.packageName;
-            if (!pacote.equals(getPackageName())) {
-                nomePorPacote.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
+        aviso("Carregando apps...");
+        fila.execute(() -> {
+            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            TreeMap<String, String> nomePorPacote = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
+                String pacote = r.activityInfo.packageName;
+                if (!pacote.equals(getPackageName())) {
+                    nomePorPacote.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
+                }
             }
-        }
-        List<String> pacotes = new ArrayList<>(nomePorPacote.values());
-        Map<String, String> nomes = new HashMap<>();
-        for (String chave : nomePorPacote.keySet()) nomes.put(nomePorPacote.get(chave), chave.split("\n")[0]);
-        new AlertDialog.Builder(this)
-                .setTitle("Escolha o jogo")
-                .setAdapter(adaptadorApps(pacotes, nomes, null), (d, n) -> {
-                    Set<String> s = jogos();
-                    s.add(pacotes.get(n));
-                    prefs.edit().putStringSet("jogos", s).apply();
-                    mostrarJogos();
-                })
-                .show();
+            List<String> pacotes = new ArrayList<>(nomePorPacote.values());
+            Map<String, String> nomes = new HashMap<>();
+            for (String chave : nomePorPacote.keySet()) nomes.put(nomePorPacote.get(chave), chave.split("\n")[0]);
+            tela.post(() -> new AlertDialog.Builder(this)
+                    .setTitle("Escolha o jogo")
+                    .setAdapter(adaptadorApps(pacotes, nomes, null), (d, n) -> {
+                        Set<String> s = jogos();
+                        s.add(pacotes.get(n));
+                        prefs.edit().putStringSet("jogos", s).apply();
+                        mostrarJogos();
+                    })
+                    .show());
+        });
     }
 
     private void mostrarJogos() {
@@ -984,46 +989,51 @@ public class MainActivity extends Activity {
             "com.android.vending", "com.android.chrome", "com.google.android.youtube"));
 
     private void escolherSuspensos() {
-        String teclado = Settings.Secure.getString(getContentResolver(),
-                Settings.Secure.DEFAULT_INPUT_METHOD);
-        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        TreeMap<String, String> nomePorPacote = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
-            String pacote = r.activityInfo.packageName;
-            boolean sistema = (r.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-            if ((sistema && !SISTEMA_PERMITIDO.contains(pacote)) || pacote.equals(getPackageName())
-                    || pacote.equals("moe.shizuku.privileged.api")
-                    || (teclado != null && teclado.startsWith(pacote + "/"))
-                    || jogos().contains(pacote)) {
-                continue;
+        aviso("Carregando apps...");
+        fila.execute(() -> {
+            String teclado = Settings.Secure.getString(getContentResolver(),
+                    Settings.Secure.DEFAULT_INPUT_METHOD);
+            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            TreeMap<String, String> nomePorPacote = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
+                String pacote = r.activityInfo.packageName;
+                boolean sistema = (r.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                if ((sistema && !SISTEMA_PERMITIDO.contains(pacote)) || pacote.equals(getPackageName())
+                        || pacote.equals("moe.shizuku.privileged.api")
+                        || (teclado != null && teclado.startsWith(pacote + "/"))
+                        || jogos().contains(pacote)) {
+                    continue;
+                }
+                nomePorPacote.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
             }
-            nomePorPacote.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
-        }
-        List<String> pacotes = new ArrayList<>(nomePorPacote.values());
-        Map<String, String> nomes = new HashMap<>();
-        for (String chave : nomePorPacote.keySet()) nomes.put(nomePorPacote.get(chave), chave.split("\n")[0]);
-        boolean[] marcados = new boolean[pacotes.size()];
-        ListView lv = new ListView(this);
-        BaseAdapter ad = adaptadorApps(pacotes, nomes, marcados);
-        lv.setAdapter(ad);
-        lv.setOnItemClickListener((pai, v, pos, id) -> {
-            marcados[pos] = !marcados[pos];
-            ad.notifyDataSetChanged();
+            List<String> pacotes = new ArrayList<>(nomePorPacote.values());
+            Map<String, String> nomes = new HashMap<>();
+            for (String chave : nomePorPacote.keySet()) nomes.put(nomePorPacote.get(chave), chave.split("\n")[0]);
+            tela.post(() -> {
+                boolean[] marcados = new boolean[pacotes.size()];
+                ListView lv = new ListView(this);
+                BaseAdapter ad = adaptadorApps(pacotes, nomes, marcados);
+                lv.setAdapter(ad);
+                lv.setOnItemClickListener((pai, v, pos, id) -> {
+                    marcados[pos] = !marcados[pos];
+                    ad.notifyDataSetChanged();
+                });
+                new AlertDialog.Builder(this)
+                        .setTitle("Suspender quais apps?")
+                        .setView(lv)
+                        .setPositiveButton("Suspender", (d, w) -> {
+                            StringBuilder cmd = new StringBuilder();
+                            for (int n = 0; n < pacotes.size(); n++) {
+                                if (marcados[n]) {
+                                    cmd.append("pm suspend --user 0 ").append(pacotes.get(n)).append("; ");
+                                }
+                            }
+                            if (cmd.length() > 0) rodar(cmd.toString());
+                        })
+                        .setNegativeButton("Cancelar", null)
+                        .show();
+            });
         });
-        new AlertDialog.Builder(this)
-                .setTitle("Suspender quais apps?")
-                .setView(lv)
-                .setPositiveButton("Suspender", (d, w) -> {
-                    StringBuilder cmd = new StringBuilder();
-                    for (int n = 0; n < pacotes.size(); n++) {
-                        if (marcados[n]) {
-                            cmd.append("pm suspend --user 0 ").append(pacotes.get(n)).append("; ");
-                        }
-                    }
-                    if (cmd.length() > 0) rodar(cmd.toString());
-                })
-                .setNegativeButton("Cancelar", null)
-                .show();
     }
 
     private boolean temModoJogo() {
