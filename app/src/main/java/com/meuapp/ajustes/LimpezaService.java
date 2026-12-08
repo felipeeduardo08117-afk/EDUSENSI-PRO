@@ -84,11 +84,20 @@ public class LimpezaService extends Service {
         StringBuilder c = new StringBuilder();
         SharedPreferences.Editor e = p.edit();
 
+        // Só devolve o celular ao padrão enquanto o app está fechado; NÃO esquece o que você
+        // queria ligado (isso fica guardado em "opt_X") — o MainActivity reaplica sozinho
+        // quando você abre o app de novo.
         for (Map.Entry<String, String> d : DESLIGAR.entrySet()) {
             if (p.getBoolean("opt_" + d.getKey(), false)) {
                 c.append(d.getValue());
-                e.putBoolean("opt_" + d.getKey(), false);
             }
+        }
+        if (p.getBoolean("opt_doze_jogos", false)) {
+            Set<String> jogosSalvos = new HashSet<>(p.getStringSet("jogos", new HashSet<>()));
+            for (String pacote : jogosSalvos) c.append("dumpsys deviceidle whitelist -").append(pacote).append("; ");
+        }
+        if (p.getBoolean("opt_miui_vivo", false) && context != null) {
+            c.append("dumpsys deviceidle whitelist -").append(context.getPackageName()).append("; ");
         }
         if (p.getInt("filtro", 0) != 0) {
             c.append(FILTRO_OFF);
@@ -114,8 +123,6 @@ public class LimpezaService extends Service {
             c.append("pm unsuspend --user 0 ").append(pacote).append("; ");
         }
         e.remove("susp_ativos");
-        e.putBoolean("opt_boosterkill", false);
-        e.putBoolean("opt_espera_outros", false);
         Set<String> drivers = new HashSet<>(p.getStringSet("drv_ativos", new HashSet<>()));
         for (String pacote : drivers) {
             MainActivity.driverAplicar(pacote, 0);
