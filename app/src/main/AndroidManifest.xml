@@ -36,14 +36,6 @@
             android:name=".LimpezaService"
             android:exported="false"
             android:stopWithTask="false" />
-        <service
-            android:name=".SaturacaoOverlayService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="filtro de saturacao sobre os jogos" />
-        </service>
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
