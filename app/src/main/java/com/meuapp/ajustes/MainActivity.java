@@ -256,24 +256,10 @@ public class MainActivity extends Activity {
         infoHz.setTextColor(0xFF8A8A99);
 
         cartao(pagina[0], "Saturação turbo");
-        TextView avisoSat = texto("Aumenta as cores da tela toda, não só do jogo. Experimental: o aparelho pode recusar. Dura até reiniciar.", 12);
+        TextView avisoSat = texto("Coloca uma camada por cima de tudo (até do jogo) que deixa as cores mais vivas de verdade. É o mesmo método do Sense Ultra Pro: não precisa de root. Fica ligada até você desligar ou fechar o app.", 12);
         avisoSat.setTextColor(0xFF8A8A99);
-        barra(100, 200, satPct, " %", v -> satPct = v);
-        LinearLayout satLinha = linha();
-        raiz.addView(satLinha);
-        Button satShizuku = criarBotao("Shizuku", () -> saturar(false, satPct));
-        Button satRoot = criarBotao("Root", () -> saturar(true, satPct));
-        pintar(satShizuku, DESTAQUE);
-        for (Button bt : new Button[]{satShizuku, satRoot}) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
-            p.setMargins(6, 8, 6, 8);
-            satLinha.addView(bt, p);
-            controles.add(bt);
-        }
-        botao("Voltar ao normal", () -> {
-            saturar(false, 100);
-            saturar(true, 100);
-        });
+        barra(100, 200, satPct, " %", v -> { satPct = v; saturar(v); });
+        botao("Desligar", () -> saturar(100));
 
         cartao(pagina[0], "Atraso do manter pressionado");
         grade(new String[]{"0,3 s", "0,5 s"}, new int[]{300, 500}, this::atraso);
@@ -955,7 +941,7 @@ public class MainActivity extends Activity {
             return;
         }
         for (Switch sw : opcoes) sw.setChecked(false);
-        rodar(LimpezaService.restaurar(prefs, false));
+        rodar(LimpezaService.restaurar(this, prefs, false));
         marcarHz();
         marcarDown();
     }
@@ -1689,43 +1675,43 @@ public class MainActivity extends Activity {
         marcarDown();
     }
 
-    // Saturação acima do normal: NÃO é mais via SurfaceFlinger (confirmado bloqueado sem root neste aparelho).
-    // É via ajuste do próprio painel (lcd_color_gamut / display_color_mode), que é o que apps como o do JC usam
-    // nos valores sem root — são chaves de "settings put system", que o shell/Shizuku já pode escrever.
-    private void saturar(boolean root, int pct) {
+    // MÉTODO REAL do Sense Ultra Pro: achado no código dele (classes.dex) — ColorMatrix,
+    // ColorMatrixColorFilter, "apply_saturation", "canDrawOverlays", "MANAGE_OVERLAY_PERMISSION".
+    // Não é root, não é Shizuku, não é um settings escondido: é uma janela transparente por cima
+    // de tudo (igual filtro de luz azul), pintada com o modo de mistura SATURATION do Android.
+    // O sistema (SurfaceFlinger) combina essa janela com o que está embaixo — ele que faz a conta,
+    // o app não precisa ler nada da tela. Por isso funciona em qualquer celular, com ou sem root,
+    // e por isso dá pra não aparecer em print: se a janela for marcada como "segura"
+    // (FLAG_SECURE) o Android tira ela de qualquer captura de tela, mas deixa ela visível ao vivo —
+    // bate exatamente com o que você viu no app dele.
+    private void saturar(int pct) {
+        if (pct <= 100) {
+            stopService(new Intent(this, SaturacaoOverlayService.class));
+            prefs.edit().putBoolean("sat_overlay_ativo", false).apply();
+            aviso("Saturação normal");
+            return;
+        }
         if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
+            aviso("Ative o Shizuku primeiro (só pra liberar a permissão de sobrepor sozinho)");
             return;
         }
         fila.execute(() -> {
-            // Guarda o valor original uma única vez, pra sempre dar pra voltar ao normal
-            if (!prefs.contains("gamut_original")) {
-                String gamutOriginal = executar("settings get system lcd_color_gamut").trim();
-                String modoOriginal = executar("settings get system display_color_mode").trim();
-                prefs.edit().putString("gamut_original", gamutOriginal)
-                        .putString("modo_cor_original", modoOriginal).apply();
-            }
-            // 100% = painel normal. Acima disso, tenta o gamut mais largo do painel (mais vívido).
-            int gamut = pct > 130 ? 2 : (pct > 100 ? 1 : 0);
-            StringBuilder cmd = new StringBuilder();
-            cmd.append("settings put system lcd_color_gamut ").append(gamut).append("; ");
-            if (pct > 100) cmd.append("settings put system display_color_mode 259; ");
-            else if (prefs.contains("modo_cor_original"))
-                cmd.append("settings put system display_color_mode ")
-                        .append(prefs.getString("modo_cor_original", "0")).append("; ");
-            String prefixo = root ? "su -c '" : "";
-            String sufixo = root ? "'" : "";
-            String cmdFinal = prefixo + cmd + sufixo;
-            String saida = executar(cmdFinal);
-            String gamutDepois = executar("settings get system lcd_color_gamut").trim();
-            String modoDepois = executar("settings get system display_color_mode").trim();
-            String msg = "Painel agora: gamut=" + gamutDepois + ", modo=" + modoDepois
-                    + ". Olhe a tela: as cores mudaram? Se os dois valores continuarem iguais ao original, "
-                    + "esse aparelho não tem esses ajustes de painel (não é Samsung, ou a Samsung bloqueou neste modelo).";
-            tela.post(() -> {
-                log.setText("> " + cmdFinal + "\n" + saida + "\ngamut=" + gamutDepois + " modo=" + modoDepois);
-                aviso(msg);
-            });
+            // Libera "aparecer sobre outros apps" direto, sem precisar o usuário tocar em nada
+            executar("appops set " + getPackageName() + " SYSTEM_ALERT_WINDOW allow");
+            tela.postDelayed(() -> {
+                if (!Settings.canDrawOverlays(this)) {
+                    aviso("Permita \"Aparecer sobre outros apps\" pro Edusensi Pro");
+                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName())));
+                    return;
+                }
+                int alpha = Math.round((pct - 100) / 100f * 255f);
+                Intent i = new Intent(this, SaturacaoOverlayService.class);
+                i.putExtra("alpha", alpha);
+                startForegroundService(i);
+                prefs.edit().putBoolean("sat_overlay_ativo", true).apply();
+                aviso("Saturação aplicada (" + pct + "%). Abra um jogo: a camada cobre a tela toda, inclusive ele.");
+            }, 400);
         });
     }
 
