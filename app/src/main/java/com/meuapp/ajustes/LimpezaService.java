@@ -64,7 +64,7 @@ public class LimpezaService extends Service {
             try {
                 if (Shizuku.pingBinder()
                         && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                    String cmd = restaurar(getSharedPreferences("config", MODE_PRIVATE), true);
+                    String cmd = restaurar(this, getSharedPreferences("config", MODE_PRIVATE), true);
                     if (!cmd.isEmpty()) MainActivity.executar(cmd);
                 }
             } catch (Exception ignorado) {
@@ -80,7 +80,7 @@ public class LimpezaService extends Service {
 
     // Monta os comandos que devolvem tudo ao original e limpa o que foi guardado.
     // protegerAberto: não mexe no downscale de um jogo que está na tela (isso fecharia o jogo)
-    static String restaurar(SharedPreferences p, boolean protegerAberto) {
+    static String restaurar(android.content.Context context, SharedPreferences p, boolean protegerAberto) {
         StringBuilder c = new StringBuilder();
         SharedPreferences.Editor e = p.edit();
 
@@ -123,14 +123,9 @@ public class LimpezaService extends Service {
         }
         e.remove("drv_ativos");
 
-        if (p.contains("gamut_original")) {
-            String gamutOriginal = p.getString("gamut_original", "");
-            String modoOriginal = p.getString("modo_cor_original", "");
-            if (gamutOriginal.matches("\\d+"))
-                c.append("settings put system lcd_color_gamut ").append(gamutOriginal).append("; ");
-            if (modoOriginal.matches("\\d+"))
-                c.append("settings put system display_color_mode ").append(modoOriginal).append("; ");
-            e.remove("gamut_original").remove("modo_cor_original");
+        if (p.getBoolean("sat_overlay_ativo", false)) {
+            context.stopService(new Intent(context, SaturacaoOverlayService.class));
+            e.putBoolean("sat_overlay_ativo", false);
         }
 
         String foco = "";
