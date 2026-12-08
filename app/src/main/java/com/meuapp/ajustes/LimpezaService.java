@@ -123,10 +123,6 @@ public class LimpezaService extends Service {
         }
         e.remove("drv_ativos");
 
-        if (p.getBoolean("sat_overlay_ativo", false)) {
-            context.stopService(new Intent(context, SaturacaoOverlayService.class));
-            e.putBoolean("sat_overlay_ativo", false);
-        }
 
         String foco = "";
         boolean temDownscale = false;
