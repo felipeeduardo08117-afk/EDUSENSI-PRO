@@ -58,7 +58,6 @@ public class MainActivity extends Activity {
     private LinearLayout raiz, listaJogos;
     private TextView status, log, larguraAtual;
     private Button conectar;
-    private int satPct = 130;
     private final List<Button> botoesDown = new ArrayList<>();
     private SeekBar barraLargura;
     private TextView novoValor;
@@ -255,11 +254,10 @@ public class MainActivity extends Activity {
         TextView infoHz = texto("Seu celular aceita: " + taxasDaTela() + ". 60 = padrão. 120 = adaptável (sobe e desce). Máximo = trava no mais alto.", 12);
         infoHz.setTextColor(0xFF8A8A99);
 
-        cartao(pagina[0], "Saturação turbo");
-        TextView avisoSat = texto("Coloca uma camada por cima de tudo (até do jogo) que deixa as cores mais vivas de verdade. É o mesmo método do Sense Ultra Pro: não precisa de root. Fica ligada até você desligar ou fechar o app.", 12);
-        avisoSat.setTextColor(0xFF8A8A99);
-        barra(100, 200, satPct, " %", v -> { satPct = v; saturar(v); });
-        botao("Desligar", () -> saturar(100));
+        cartao(pagina[0], "Diagnóstico do painel (temporário)");
+        TextView avisoDiag = texto("Só investiga, não muda nada. Veja o resultado no card \"Resultado dos comandos\" lá embaixo.", 12);
+        avisoDiag.setTextColor(0xFF8A8A99);
+        botao("Procurar controle de cor do painel", this::diagnosticoPainel);
 
         cartao(pagina[0], "Atraso do manter pressionado");
         grade(new String[]{"0,3 s", "0,5 s"}, new int[]{300, 500}, this::atraso);
@@ -650,6 +648,32 @@ public class MainActivity extends Activity {
 
     private void atraso(int ms) {
         rodar("settings put secure long_press_timeout " + ms);
+    }
+
+    // Só investiga: procura o controle de cor do painel físico (tipo "mDNIe" da Samsung),
+    // que fica fora do caminho que já testamos (SurfaceFlinger e settings). Não muda nada sozinho.
+    private void diagnosticoPainel() {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        fila.execute(() -> {
+            StringBuilder r = new StringBuilder();
+            r.append("> procurando pastas de cor do painel...\n");
+            r.append(executar("find /sys -maxdepth 4 -iname '*mdnie*' 2>&1")).append("\n\n");
+            r.append("> conteúdo (se existir):\n");
+            r.append(executar("ls -la /sys/class/mdnie/mdnie/ 2>&1")).append("\n\n");
+            r.append(executar("cat /sys/class/mdnie/mdnie/mode 2>&1")).append("\n");
+            r.append(executar("cat /sys/class/mdnie/mdnie/scenario 2>&1")).append("\n");
+            r.append(executar("cat /sys/class/mdnie/mdnie/accessibility 2>&1")).append("\n\n");
+            r.append("> outras pastas de cor que existirem:\n");
+            r.append(executar("find /sys -maxdepth 4 -iname '*color*' 2>&1 | head -30"));
+            String resultado = r.toString();
+            tela.post(() -> {
+                log.setText(resultado);
+                aviso("Prontinho, veja o resultado no card de baixo");
+            });
+        });
     }
 
     private void ligarFps() {
@@ -1675,45 +1699,6 @@ public class MainActivity extends Activity {
         marcarDown();
     }
 
-    // MÉTODO REAL do Sense Ultra Pro: achado no código dele (classes.dex) — ColorMatrix,
-    // ColorMatrixColorFilter, "apply_saturation", "canDrawOverlays", "MANAGE_OVERLAY_PERMISSION".
-    // Não é root, não é Shizuku, não é um settings escondido: é uma janela transparente por cima
-    // de tudo (igual filtro de luz azul), pintada com o modo de mistura SATURATION do Android.
-    // O sistema (SurfaceFlinger) combina essa janela com o que está embaixo — ele que faz a conta,
-    // o app não precisa ler nada da tela. Por isso funciona em qualquer celular, com ou sem root,
-    // e por isso dá pra não aparecer em print: se a janela for marcada como "segura"
-    // (FLAG_SECURE) o Android tira ela de qualquer captura de tela, mas deixa ela visível ao vivo —
-    // bate exatamente com o que você viu no app dele.
-    private void saturar(int pct) {
-        if (pct <= 100) {
-            stopService(new Intent(this, SaturacaoOverlayService.class));
-            prefs.edit().putBoolean("sat_overlay_ativo", false).apply();
-            aviso("Saturação normal");
-            return;
-        }
-        if (!pronto()) {
-            aviso("Ative o Shizuku primeiro (só pra liberar a permissão de sobrepor sozinho)");
-            return;
-        }
-        fila.execute(() -> {
-            // Libera "aparecer sobre outros apps" direto, sem precisar o usuário tocar em nada
-            executar("appops set " + getPackageName() + " SYSTEM_ALERT_WINDOW allow");
-            tela.postDelayed(() -> {
-                if (!Settings.canDrawOverlays(this)) {
-                    aviso("Permita \"Aparecer sobre outros apps\" pro Edusensi Pro");
-                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:" + getPackageName())));
-                    return;
-                }
-                int alpha = Math.round((pct - 100) / 100f * 255f);
-                Intent i = new Intent(this, SaturacaoOverlayService.class);
-                i.putExtra("alpha", alpha);
-                startForegroundService(i);
-                prefs.edit().putBoolean("sat_overlay_ativo", true).apply();
-                aviso("Saturação aplicada (" + pct + "%). Abra um jogo: a camada cobre a tela toda, inclusive ele.");
-            }, 400);
-        });
-    }
 
     private LinearLayout ladrilho(String rotulo, TextView valor, int cor) {
         LinearLayout l = new LinearLayout(this);
