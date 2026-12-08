@@ -43,8 +43,6 @@ public class MainActivity extends Activity {
     private final Handler tela = new Handler(Looper.getMainLooper());
     private final List<View> controles = new ArrayList<>();
     private LinearLayout processosLista;
-    private LinearLayout mapeadoresLista;
-    private static final String[] PALAVRAS_MAPEADOR = {"mouse", "mapeador", "mapper", "keymap", "octopus", "panda"};
     private final List<String> procPacotes = new ArrayList<>();
     private boolean[] procMarcados = new boolean[0];
     private static final String[] BOOSTERS = {
@@ -64,6 +62,7 @@ public class MainActivity extends Activity {
     private int alvoLargura = 630;
     private boolean largTocada = false;
     private final Map<String, String> ligarCmds = new HashMap<>();
+    private final Map<String, java.util.function.Supplier<String>> ligarGeradores = new HashMap<>();
     private final List<Button> botoesHz = new ArrayList<>();
     private SharedPreferences prefs;
 
@@ -73,6 +72,27 @@ public class MainActivity extends Activity {
 
     private void aoConectar() {
         atualizarStatus();
+        restaurarEstadoSalvo();
+    }
+
+    // Reaplica, toda vez que o Shizuku conecta (abrir o app de novo), qualquer opção que você
+    // deixou ligada da última vez. Sem isso, o switch ficava marcado na tela mas o celular já
+    // tinha voltado ao padrão sozinho (o LimpezaService desfaz tudo quando o app é fechado).
+    private void restaurarEstadoSalvo() {
+        fila.execute(() -> {
+            StringBuilder cmd = new StringBuilder();
+            for (Map.Entry<String, String> e : ligarCmds.entrySet()) {
+                if (prefs.getBoolean("opt_" + e.getKey(), false)) {
+                    cmd.append(e.getValue()).append("; ");
+                }
+            }
+            for (Map.Entry<String, java.util.function.Supplier<String>> e : ligarGeradores.entrySet()) {
+                if (prefs.getBoolean("opt_" + e.getKey(), false)) {
+                    cmd.append(e.getValue().get()).append("; ");
+                }
+            }
+            if (cmd.length() > 0) executar(cmd.toString());
+        });
     }
 
     @Override
@@ -254,11 +274,6 @@ public class MainActivity extends Activity {
         TextView infoHz = texto("Seu celular aceita: " + taxasDaTela() + ". 60 = padrão. 120 = adaptável (sobe e desce). Máximo = trava no mais alto.", 12);
         infoHz.setTextColor(0xFF8A8A99);
 
-        cartao(pagina[0], "Diagnóstico do painel (temporário)");
-        TextView avisoDiag = texto("Só investiga, não muda nada. Veja o resultado no card \"Resultado dos comandos\" lá embaixo.", 12);
-        avisoDiag.setTextColor(0xFF8A8A99);
-        botao("Procurar controle de cor do painel", this::diagnosticoPainel);
-
         cartao(pagina[0], "Atraso do manter pressionado");
         grade(new String[]{"0,3 s", "0,5 s"}, new int[]{300, 500}, this::atraso);
         grade(new String[]{"1 s", "1,5 s"}, new int[]{1000, 1500}, this::atraso);
@@ -278,14 +293,6 @@ public class MainActivity extends Activity {
         listaJogos = new LinearLayout(this);
         listaJogos.setOrientation(LinearLayout.VERTICAL);
         raiz.addView(listaJogos);
-
-        cartao(pagina[1], "Mapeadores");
-        TextView mapInfo = texto("Apps de mapear tela para controle instalados no celular, tipo GG Mouse Pro, Octopus ou Panda Mouse.", 12);
-        mapInfo.setTextColor(0xFF8A8A99);
-        botao("Atualizar lista", this::atualizarMapeadores);
-        mapeadoresLista = new LinearLayout(this);
-        mapeadoresLista.setOrientation(LinearLayout.VERTICAL);
-        raiz.addView(mapeadoresLista);
 
         cartao(pagina[1], "Contador de FPS");
         botao("Ligar contador", this::ligarFps);
@@ -334,9 +341,31 @@ public class MainActivity extends Activity {
         botao("Driver gráfico por jogo", this::escolherJogoDriver);
         TextView dDrv = texto("Prioridade de driver para o jogo escolhido. Só tem efeito se o aparelho tiver driver de jogo instalado. Use Turbo depois para reabrir o jogo.", 12);
         dDrv.setTextColor(0xFF8A8A99);
-        opcao("Parar o congelamento de apps em cache (App Freezer)", "Recurso do Android 12+ que pode deixar o jogo com soluço ao voltar de outro app.", "freezer",
-                "settings put global cached_apps_freezer disabled",
-                "settings delete global cached_apps_freezer");
+        if (Build.VERSION.SDK_INT >= 31) {
+            opcao("Parar o congelamento de apps em cache (App Freezer)", "Recurso do Android 12+ que pode deixar o jogo com soluço ao voltar de outro app.", "freezer",
+                    "settings put global cached_apps_freezer disabled",
+                    "settings delete global cached_apps_freezer");
+        }
+        opcaoDinamica("Tirar os jogos da economia de bateria (Doze)",
+                "Impede o Android de colocar os jogos escolhidos pra dormir em segundo plano. Funciona em qualquer marca e no Android 11 a 16.",
+                "doze_jogos",
+                () -> {
+                    StringBuilder c = new StringBuilder();
+                    for (String p : jogos()) c.append("dumpsys deviceidle whitelist +").append(p).append("; ");
+                    return c.length() > 0 ? c.toString() : "echo sem_jogos_escolhidos";
+                },
+                () -> {
+                    StringBuilder c = new StringBuilder();
+                    for (String p : jogos()) c.append("dumpsys deviceidle whitelist -").append(p).append("; ");
+                    return c.length() > 0 ? c.toString() : "echo sem_jogos_escolhidos";
+                });
+        String fabricante = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.ROOT);
+        String marca = Build.BRAND == null ? "" : Build.BRAND.toLowerCase(Locale.ROOT);
+        if (fabricante.contains("xiaomi") || marca.contains("xiaomi") || marca.contains("redmi") || marca.contains("poco")) {
+            opcao("Impedir o MIUI/HyperOS de fechar o Edusensi", "O MIUI costuma matar apps em segundo plano com mais força que outras marcas; isso mantém o contador de FPS e a suspensão de apps funcionando.", "miui_vivo",
+                    "dumpsys deviceidle whitelist +" + getPackageName(),
+                    "dumpsys deviceidle whitelist -" + getPackageName());
+        }
         interruptorSimples("Fechar o otimizador de jogos do fabricante ao abrir", "Para o Game Booster/GOS da Samsung, Xiaomi, Realme ou Motorola antes de abrir o jogo pelo Turbo, se estiver instalado.", "boosterkill");
         interruptorSimples("Colocar outros apps abertos em espera ao abrir o jogo", "Usa a última lista lida em Processos. Abra a aba Processos uma vez para isso funcionar.", "espera_outros");
         TextView d2 = texto("Bateria sem restrição fica no menu de cada jogo (toque no jogo).", 12);
@@ -360,8 +389,11 @@ public class MainActivity extends Activity {
         botao("Limpar RAM do sistema", () -> rodarComRam("pm trim-caches 999G; am kill-all", "Limpeza de RAM"));
 
         cartao(pagina[3], "Limpeza");
-        botao("Limpar cache de todos os apps",
-                () -> rodar("pm trim-caches 999G && echo Cache limpo"));
+        TextView dLimp = texto(Build.VERSION.SDK_INT >= 33
+                ? "Limpa o cache do sistema inteiro e, um por um, o cache de cada app instalado (sem apagar dados/login, só cache)."
+                : "Limpa o cache do sistema inteiro. Seu Android é mais antigo que o 13, então não dá pra limpar app por app, só no geral.", 12);
+        dLimp.setTextColor(0xFF8A8A99);
+        botao("Limpar cache de todos os apps", this::limparCacheTodos);
         botao("Fechar apps em segundo plano",
                 () -> rodar("am kill-all && echo Apps em segundo plano fechados"));
 
@@ -486,6 +518,40 @@ public class MainActivity extends Activity {
         String saida = executar("cat /proc/meminfo | grep MemAvailable");
         Matcher m = Pattern.compile("(\\d+)").matcher(saida);
         return m.find() ? Long.parseLong(m.group(1)) : -1;
+    }
+
+    // No Android 13+ existe "pm clear --cache-only", que limpa só o cache de um app (não apaga
+    // login nem dados). Antes disso só dá pra pedir uma limpeza geral com trim-caches.
+    private void limparCacheTodos() {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        fila.execute(() -> {
+            String saidaGeral = executar("pm trim-caches 999G");
+            String saidaApps = "";
+            int total = 0;
+            if (Build.VERSION.SDK_INT >= 33) {
+                String lista = executar("pm list packages -3 | cut -d: -f2");
+                StringBuilder cmd = new StringBuilder();
+                for (String p : lista.split("\\n")) {
+                    String pkg = p.trim();
+                    if (pkg.isEmpty() || pkg.equals(getPackageName())) continue;
+                    cmd.append("pm clear --cache-only ").append(pkg).append(" >/dev/null 2>&1; ");
+                    total++;
+                    if (total >= 200) break;
+                }
+                if (cmd.length() > 0) saidaApps = executar(cmd.toString());
+            }
+            String resumo = Build.VERSION.SDK_INT >= 33
+                    ? "Cache limpo: sistema inteiro + " + total + " apps de terceiros"
+                    : "Cache do sistema limpo";
+            String saidaFinal = saidaGeral + "\n" + saidaApps;
+            tela.post(() -> {
+                log.setText(saidaFinal);
+                aviso(resumo);
+            });
+        });
     }
 
     private void rodarComRam(String cmd, String tituloAcao) {
@@ -648,32 +714,6 @@ public class MainActivity extends Activity {
 
     private void atraso(int ms) {
         rodar("settings put secure long_press_timeout " + ms);
-    }
-
-    // Só investiga: procura o controle de cor do painel físico (tipo "mDNIe" da Samsung),
-    // que fica fora do caminho que já testamos (SurfaceFlinger e settings). Não muda nada sozinho.
-    private void diagnosticoPainel() {
-        if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
-            return;
-        }
-        fila.execute(() -> {
-            StringBuilder r = new StringBuilder();
-            r.append("> procurando pastas de cor do painel...\n");
-            r.append(executar("find /sys -maxdepth 4 -iname '*mdnie*' 2>&1")).append("\n\n");
-            r.append("> conteúdo (se existir):\n");
-            r.append(executar("ls -la /sys/class/mdnie/mdnie/ 2>&1")).append("\n\n");
-            r.append(executar("cat /sys/class/mdnie/mdnie/mode 2>&1")).append("\n");
-            r.append(executar("cat /sys/class/mdnie/mdnie/scenario 2>&1")).append("\n");
-            r.append(executar("cat /sys/class/mdnie/mdnie/accessibility 2>&1")).append("\n\n");
-            r.append("> outras pastas de cor que existirem:\n");
-            r.append(executar("find /sys -maxdepth 4 -iname '*color*' 2>&1 | head -30"));
-            String resultado = r.toString();
-            tela.post(() -> {
-                log.setText(resultado);
-                aviso("Prontinho, veja o resultado no card de baixo");
-            });
-        });
     }
 
     private void ligarFps() {
@@ -1327,70 +1367,6 @@ public class MainActivity extends Activity {
         rodarComRam(cmd.toString(), suspender ? "Suspensão" : "Fechamento");
     }
 
-    // Procura apps de mapear tela/mouse já instalados (pelo nome, já que cada um tem um pacote diferente)
-    private void atualizarMapeadores() {
-        aviso("Procurando mapeadores instalados...");
-        fila.execute(() -> {
-            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-            PackageManager pm = getPackageManager();
-            TreeMap<String, String> achados = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-            for (ResolveInfo r : pm.queryIntentActivities(i, 0)) {
-                String pacote = r.activityInfo.packageName;
-                if (pacote.equals(getPackageName())) continue;
-                String rotulo = r.loadLabel(pm).toString();
-                String rotuloMin = rotulo.toLowerCase(Locale.ROOT);
-                boolean bate = false;
-                for (String palavra : PALAVRAS_MAPEADOR) {
-                    if (rotuloMin.contains(palavra)) {
-                        bate = true;
-                        break;
-                    }
-                }
-                if (bate) achados.put(rotulo + "\n" + pacote, pacote);
-            }
-            List<String> pacotes = new ArrayList<>(achados.values());
-            Map<String, String> nomes = new HashMap<>();
-            for (String chave : achados.keySet()) nomes.put(achados.get(chave), chave.split("\n")[0]);
-            Map<String, Drawable> icones = carregarIcones(pacotes);
-            tela.post(() -> montarMapeadores(pacotes, nomes, icones));
-        });
-    }
-
-    private void montarMapeadores(List<String> pacotes, Map<String, String> nomes, Map<String, Drawable> icones) {
-        mapeadoresLista.removeAllViews();
-        if (pacotes.isEmpty()) {
-            TextView vazio = new TextView(this);
-            vazio.setText("Nenhum mapeador encontrado neste celular.");
-            vazio.setTextSize(13);
-            vazio.setTextColor(0xFF8A8A99);
-            vazio.setPadding(0, 8, 0, 8);
-            mapeadoresLista.addView(vazio);
-            return;
-        }
-        float densidade = getResources().getDisplayMetrics().density;
-        PackageManager pm = getPackageManager();
-        for (String pac : pacotes) {
-            LinearLayout linhaApp = linha();
-            linhaApp.setGravity(Gravity.CENTER_VERTICAL);
-            int pad = (int) (8 * densidade);
-            linhaApp.setPadding(0, pad, 0, pad);
-            ImageView icone = new ImageView(this);
-            int tam = (int) (32 * densidade);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(tam, tam);
-            lp.setMarginEnd((int) (12 * densidade));
-            icone.setLayoutParams(lp);
-            icone.setImageDrawable(icones.get(pac));
-            linhaApp.addView(icone);
-            Button b = criarBotao(nomes.get(pac), () -> {
-                Intent abrir = pm.getLaunchIntentForPackage(pac);
-                if (abrir != null) startActivity(abrir);
-                else aviso("Não consegui abrir esse app");
-            });
-            linhaApp.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
-            mapeadoresLista.addView(linhaApp);
-        }
-    }
-
     private boolean appInstalado(String pacote) {
         try {
             getPackageManager().getApplicationInfo(pacote, 0);
@@ -1634,6 +1610,58 @@ public class MainActivity extends Activity {
         raiz.addView(l);
         opcoes.add(sw);
         ligarCmds.put(chave, ligar);
+        controles.add(sw);
+    }
+
+    // Igual opcao(), mas o comando é calculado na hora de ligar/desligar (ex: lista de jogos
+    // que pode mudar depois). Por isso guarda o comando já pronto em ligarCmds só quando liga,
+    // pra "restaurarEstadoSalvo" reaplicar o mesmo de antes ao reabrir o app.
+    private void opcaoDinamica(String titulo, String descricao, String chave,
+                               java.util.function.Supplier<String> ligarGen,
+                               java.util.function.Supplier<String> desligarGen) {
+        LinearLayout l = linha();
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(0, 12, 0, 12);
+        LinearLayout textos = new LinearLayout(this);
+        textos.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(titulo);
+        t.setTextSize(15);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.WHITE);
+        TextView d = new TextView(this);
+        d.setText(descricao);
+        d.setTextSize(12);
+        d.setTextColor(0xFF8A8A99);
+        textos.addView(t);
+        textos.addView(d);
+        l.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs.getBoolean("opt_" + chave, false));
+        sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
+        sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
+        sw.setOnCheckedChangeListener((x, ligado) -> {
+            if (!pronto()) {
+                if (ligado) {
+                    x.setChecked(false);
+                    aviso("Ative o Shizuku primeiro");
+                }
+                return;
+            }
+            prefs.edit().putBoolean("opt_" + chave, ligado).apply();
+            if (ligado) {
+                String cmd = ligarGen.get();
+                ligarCmds.put(chave, cmd);
+                rodar(cmd);
+            } else {
+                ligarCmds.remove(chave);
+                rodar(desligarGen.get());
+            }
+        });
+        l.addView(sw);
+        raiz.addView(l);
+        opcoes.add(sw);
+        ligarGeradores.put(chave, ligarGen);
         controles.add(sw);
     }
 
