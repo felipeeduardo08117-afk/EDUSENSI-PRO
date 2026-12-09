@@ -306,6 +306,7 @@ public class MainActivity extends Activity {
                 + "; echo lido=$(settings get secure accessibility_display_saturation_level)"));
         botao("Ler matriz que o SurfaceFlinger está aplicando", () -> rodar(
                 "dumpsys SurfaceFlinger | grep -m 1 colorTransformMatrix= ; echo fim"));
+        botao("Monitorar captura de tela agora (20 s)", this::monitorarCaptura);
         botao("Restaurar tudo ao original", this::restaurarTestesSaturacao);
 
         cartao(pagina[1], "Meus jogos");
@@ -851,6 +852,30 @@ public class MainActivity extends Activity {
             String saida = executar("settings put system display_color_mode " + valor
                     + " ; echo lido=$(settings get system display_color_mode)");
             tela.post(() -> log.setText("> modo " + valor + "\n" + saida));
+        });
+    }
+
+    // Ao vivo por 20 s: mostra no log quem está capturando a tela e se algum serviço do app está rodando.
+    // Ative a saturação logo depois de tocar o botão, e fique olhando o log lá embaixo na aba Tela.
+    private void monitorarCaptura() {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        aviso("Monitorando por 20 s. Ative a saturação agora.");
+        fila.execute(() -> {
+            for (int i = 0; i < 10; i++) {
+                final int t = i * 2;
+                String saida = executar("echo [" + t + "s]; dumpsys media_projection | head -25; echo ---; "
+                        + "dumpsys activity services | grep -i -E 'stretch|sensi|recording' | head -5; echo fim");
+                tela.post(() -> log.setText(saida));
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException ignorado) {
+                    break;
+                }
+            }
+            tela.post(() -> aviso("Monitoramento terminou"));
         });
     }
 
