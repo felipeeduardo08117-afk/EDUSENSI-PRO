@@ -79,7 +79,10 @@ public class MainActivity extends Activity {
     // deixou ligada da última vez. Sem isso, o switch ficava marcado na tela mas o celular já
     // tinha voltado ao padrão sozinho (o LimpezaService desfaz tudo quando o app é fechado).
     private void restaurarEstadoSalvo() {
-        fila.execute(() -> {
+        // Roda numa thread própria (NÃO usa a fila principal). Se o Shizuku demorar ou travar
+        // nesse comando, isso não pode impedir o resto do app (suspender apps, limpar cache etc.)
+        // de funcionar, já que tudo mais usa a mesma fila única.
+        new Thread(() -> {
             StringBuilder cmd = new StringBuilder();
             for (Map.Entry<String, String> e : ligarCmds.entrySet()) {
                 if (prefs.getBoolean("opt_" + e.getKey(), false)) {
@@ -92,7 +95,7 @@ public class MainActivity extends Activity {
                 }
             }
             if (cmd.length() > 0) executar(cmd.toString());
-        });
+        }).start();
     }
 
     @Override
@@ -361,11 +364,15 @@ public class MainActivity extends Activity {
                 });
         String fabricante = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.ROOT);
         String marcaCelular = Build.BRAND == null ? "" : Build.BRAND.toLowerCase(Locale.ROOT);
-        if (fabricante.contains("xiaomi") || marcaCelular.contains("xiaomi") || marcaCelular.contains("redmi") || marcaCelular.contains("poco")) {
-            opcao("Impedir o MIUI/HyperOS de fechar o Edusensi", "O MIUI costuma matar apps em segundo plano com mais força que outras marcas; isso mantém o contador de FPS e a suspensão de apps funcionando.", "miui_vivo",
-                    "dumpsys deviceidle whitelist +" + getPackageName(),
-                    "dumpsys deviceidle whitelist -" + getPackageName());
-        }
+        boolean fechaMuitoApp = fabricante.contains("xiaomi") || marcaCelular.contains("xiaomi")
+                || marcaCelular.contains("redmi") || marcaCelular.contains("poco");
+        opcao("Impedir o sistema de fechar o Edusensi em segundo plano",
+                fechaMuitoApp
+                        ? "O MIUI/HyperOS costuma matar apps em segundo plano com mais força que outras marcas; isso mantém o contador de FPS e a suspensão de apps funcionando mesmo com a tela apagada."
+                        : "Mantém o contador de FPS e a suspensão de apps funcionando mesmo com a tela apagada. Funciona em qualquer marca e no Android 11 a 16.",
+                "miui_vivo",
+                "dumpsys deviceidle whitelist +" + getPackageName(),
+                "dumpsys deviceidle whitelist -" + getPackageName());
         interruptorSimples("Fechar o otimizador de jogos do fabricante ao abrir", "Para o Game Booster/GOS da Samsung, Xiaomi, Realme ou Motorola antes de abrir o jogo pelo Turbo, se estiver instalado.", "boosterkill");
         interruptorSimples("Colocar outros apps abertos em espera ao abrir o jogo", "Usa a última lista lida em Processos. Abra a aba Processos uma vez para isso funcionar.", "espera_outros");
         TextView d2 = texto("Bateria sem restrição fica no menu de cada jogo (toque no jogo).", 12);
@@ -389,11 +396,7 @@ public class MainActivity extends Activity {
         botao("Limpar RAM do sistema", () -> rodarComRam("pm trim-caches 999G; am kill-all", "Limpeza de RAM"));
 
         cartao(pagina[3], "Limpeza");
-        TextView dLimp = texto(Build.VERSION.SDK_INT >= 33
-                ? "Limpa o cache do sistema inteiro e, um por um, o cache de cada app instalado (sem apagar dados/login, só cache)."
-                : "Limpa o cache do sistema inteiro. Seu Android é mais antigo que o 13, então não dá pra limpar app por app, só no geral.", 12);
-        dLimp.setTextColor(0xFF8A8A99);
-        botao("Limpar cache de todos os apps", this::limparCacheTodos);
+        botao("Limpar cache de todos os apps", () -> rodar("pm trim-caches 999G && echo Cache limpo"));
         botao("Fechar apps em segundo plano",
                 () -> rodar("am kill-all && echo Apps em segundo plano fechados"));
 
@@ -518,40 +521,6 @@ public class MainActivity extends Activity {
         String saida = executar("cat /proc/meminfo | grep MemAvailable");
         Matcher m = Pattern.compile("(\\d+)").matcher(saida);
         return m.find() ? Long.parseLong(m.group(1)) : -1;
-    }
-
-    // No Android 13+ existe "pm clear --cache-only", que limpa só o cache de um app (não apaga
-    // login nem dados). Antes disso só dá pra pedir uma limpeza geral com trim-caches.
-    private void limparCacheTodos() {
-        if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
-            return;
-        }
-        fila.execute(() -> {
-            String saidaGeral = executar("pm trim-caches 999G");
-            String saidaApps = "";
-            int total = 0;
-            if (Build.VERSION.SDK_INT >= 33) {
-                String lista = executar("pm list packages -3 | cut -d: -f2");
-                StringBuilder cmd = new StringBuilder();
-                for (String p : lista.split("\\n")) {
-                    String pkg = p.trim();
-                    if (pkg.isEmpty() || pkg.equals(getPackageName())) continue;
-                    cmd.append("pm clear --cache-only ").append(pkg).append(" >/dev/null 2>&1; ");
-                    total++;
-                    if (total >= 200) break;
-                }
-                if (cmd.length() > 0) saidaApps = executar(cmd.toString());
-            }
-            String resumo = Build.VERSION.SDK_INT >= 33
-                    ? "Cache limpo: sistema inteiro + " + total + " apps de terceiros"
-                    : "Cache do sistema limpo";
-            String saidaFinal = saidaGeral + "\n" + saidaApps;
-            tela.post(() -> {
-                log.setText(saidaFinal);
-                aviso(resumo);
-            });
-        });
     }
 
     private void rodarComRam(String cmd, String tituloAcao) {
@@ -893,21 +862,13 @@ public class MainActivity extends Activity {
     }
 
     private void menuJogo(String pacote) {
-        String down = prefs.getString("down_" + pacote, "");
-        boolean bat = prefs.getBoolean("bat_" + pacote, false);
-        String[] opcoes = {"Jogar", "Turbo: otimizar e jogar",
-                "Downscale (" + (down.isEmpty() ? "normal" : down) + ")",
-                "Bateria sem restrição: " + (bat ? "LIGADA" : "desligada"),
-                "Restaurar jogo", "Remover da lista"};
+        String[] opcoes = {"Jogar", "Turbinar e jogar", "Remover da lista"};
         new AlertDialog.Builder(this)
                 .setTitle(nome(pacote))
                 .setItems(opcoes, (d, n) -> {
                     if (n == 0) jogar(pacote, false);
                     if (n == 1) jogar(pacote, true);
-                    if (n == 2) escolherDownscale(pacote);
-                    if (n == 3) alternarBateria(pacote, !bat);
-                    if (n == 4) restaurarJogo(pacote);
-                    if (n == 5) {
+                    if (n == 2) {
                         Set<String> s = jogos();
                         s.remove(pacote);
                         prefs.edit().putStringSet("jogos", s).apply();
@@ -929,18 +890,6 @@ public class MainActivity extends Activity {
         Set<String> ativos = new HashSet<>(prefs.getStringSet("bat_ativos", new HashSet<>()));
         if (ativo) ativos.add(pacote); else ativos.remove(pacote);
         prefs.edit().putStringSet("bat_ativos", ativos).apply();
-    }
-
-    private void alternarBateria(String pacote, boolean ligar) {
-        if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
-            return;
-        }
-        prefs.edit().putBoolean("bat_" + pacote, ligar).apply();
-        marcarBateria(pacote, ligar);
-        rodar(comandoBateria(pacote, ligar));
-        aviso(ligar ? "Sem restrição ligada. Volta ao otimizado ao fechar o Edusensi."
-                : "Voltou ao otimizado");
     }
 
     // Preferência do driver gráfico por app: 0 padrão, 1 driver de jogo, 2 driver do sistema.
@@ -1008,37 +957,6 @@ public class MainActivity extends Activity {
         rodar(LimpezaService.restaurar(this, prefs, false));
         marcarHz();
         marcarDown();
-    }
-
-    // Reduz só a imagem do jogo, sem mexer na tela do celular
-    private void escolherDownscale(String pacote) {
-        if (!temModoJogo()) return;
-        String[] valores = {"", "0.8", "0.7", "0.6", "0.5", "0.4", "0.35", "0.3"};
-        String[] nomes = {"Normal", "0.80", "0.70", "0.60", "0.50", "0.40", "0.35 (pixelado)", "0.30 (bem pixelado)"};
-        new AlertDialog.Builder(this)
-                .setTitle("Downscale do jogo")
-                .setItems(nomes, (d, n) -> {
-                    if (valores[n].isEmpty()) {
-                        restaurarJogo(pacote);
-                        return;
-                    }
-                    if (!pronto()) {
-                        aviso("Ative o Shizuku primeiro");
-                        return;
-                    }
-                    prefs.edit().putString("down_" + pacote, valores[n]).apply();
-                    fila.execute(() -> {
-                        String saida = executar(comandoDownscale(pacote, valores[n])
-                                + "echo ---; device_config get game_overlay " + pacote
-                                + "; cmd game list-modes " + pacote);
-                        tela.post(() -> new AlertDialog.Builder(this)
-                                .setTitle("Aplicado, agora abra o jogo")
-                                .setMessage(saida)
-                                .setPositiveButton("OK", null)
-                                .show());
-                    });
-                })
-                .show();
     }
 
     // Reduz a imagem só desse app, sem mexer na tela do celular.
@@ -1382,17 +1300,6 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    private void restaurarJogo(String pacote) {
-        prefs.edit().remove("down_" + pacote).remove("down_ok_" + pacote).apply();
-        if (temModoJogo()) {
-            rodar("device_config delete game_overlay " + pacote
-                    + "; am compat reset-all " + pacote
-                    + "; cmd game downscale disable " + pacote
-                    + "; cmd game mode standard " + pacote
-                    + "; am force-stop " + pacote);
-        }
-    }
-
     private void jogar(String pacote, boolean turbo) {
         if (!pronto()) {
             aviso("Ative o Shizuku primeiro");
@@ -1471,15 +1378,33 @@ public class MainActivity extends Activity {
     private void cartao(LinearLayout pai, String titulo) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(40, 32, 40, 40);
-        pintar(c, CARTAO);
+        c.setPadding(40, 36, 40, 44);
+        pintarCartao(c);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.topMargin = 32;
+        p.topMargin = 28;
         pai.addView(c, p);
         raiz = c;
-        TextView t = texto(titulo, 18);
-        t.setTextColor(DESTAQUE);
+
+        LinearLayout tituloLinha = linha();
+        tituloLinha.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams ptl = new LinearLayout.LayoutParams(-1, -2);
+        ptl.bottomMargin = 18;
+        c.addView(tituloLinha, ptl);
+        View marcador = new View(this);
+        GradientDrawable gm = new GradientDrawable();
+        gm.setColor(DESTAQUE);
+        gm.setCornerRadius(4);
+        marcador.setBackground(gm);
+        LinearLayout.LayoutParams pm = new LinearLayout.LayoutParams(8, 26);
+        pm.rightMargin = 16;
+        tituloLinha.addView(marcador, pm);
+        TextView t = new TextView(this);
+        t.setText(titulo);
+        t.setTextSize(18);
+        t.setTextColor(Color.WHITE);
         t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setLetterSpacing(0.01f);
+        tituloLinha.addView(t);
     }
 
     private LinearLayout linha() {
@@ -1491,7 +1416,17 @@ public class MainActivity extends Activity {
     private void pintar(View v, int cor) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(cor);
-        g.setCornerRadius(36);
+        g.setCornerRadius(26);
+        v.setBackground(g);
+    }
+
+    // Igual a pintar(), mas com uma borda fina e discreta — dá profundidade aos cartões
+    // sem precisar de sombra (sombra não fica bem em botão/fundo customizado no Android).
+    private void pintarCartao(View v) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(CARTAO);
+        g.setCornerRadius(30);
+        g.setStroke(2, 0xFF2E2E3C);
         v.setBackground(g);
     }
 
@@ -1500,6 +1435,9 @@ public class MainActivity extends Activity {
         b.setText(s);
         b.setAllCaps(false);
         b.setTextColor(Color.WHITE);
+        b.setTextSize(14.5f);
+        float densidadeBtn = getResources().getDisplayMetrics().density;
+        b.setPadding(0, (int) (14 * densidadeBtn), 0, (int) (14 * densidadeBtn));
         pintar(b, BOTAO);
         b.setOnClickListener(v -> acao.run());
         // animação: encolhe ao tocar e volta ao soltar
