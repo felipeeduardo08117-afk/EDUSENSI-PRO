@@ -291,9 +291,22 @@ public class MainActivity extends Activity {
         botao("Detectar ajustes do mouse", () -> rodar(
                 "for t in system secure global; do echo [$t]; settings list $t | grep -iE 'scroll|mouse|pointer|wheel'; done; true"));
 
-        cartao(pagina[0], "Diagnóstico de saturação (temporário)");
-        texto("Testa os únicos dois jeitos REAIS e sem root de mexer na cor do sistema inteiro: o nível de saturação de acessibilidade do Android e o modo de cor do painel (se o aparelho tiver). Toque e me mande o print do resultado — depois eu tiro esse card.", 12);
-        botao("Rodar diagnóstico", this::diagnosticoSaturacao2);
+        cartao(pagina[0], "Testes de saturação (temporário)");
+        texto("Cada bloco usa um método diferente. Mexa a barra ou toque no botão, veja o resultado no log abaixo e diga qual mudou a tela. No fim, toque em Restaurar tudo.", 12);
+        texto("1) Comando nativo do Android (cmd color_display)", 13);
+        barra(0, 200, 100, "%", v -> rodar("cmd color_display set-saturation " + v + " ; echo feito"));
+        texto("2) Matriz de cor do SurfaceFlinger (transação 1015)", 13);
+        barra(0, 200, 100, "%", v -> rodar(matrizSF(v / 100f)));
+        texto("3) Modo de cor do sistema (Settings system)", 13);
+        grade(new String[]{"0", "1", "2", "3", "259"}, new int[]{0, 1, 2, 3, 259},
+                v -> testarModoCor(v));
+        texto("4) Saturação de acessibilidade (Settings secure)", 13);
+        barra(0, 100, 100, "%", v -> rodar("settings put secure accessibility_display_saturation_enabled 1; "
+                + "settings put secure accessibility_display_saturation_level " + v
+                + "; echo lido=$(settings get secure accessibility_display_saturation_level)"));
+        botao("Ler matriz que o SurfaceFlinger está aplicando", () -> rodar(
+                "dumpsys SurfaceFlinger | grep -m 1 colorTransformMatrix= ; echo fim"));
+        botao("Restaurar tudo ao original", this::restaurarTestesSaturacao);
 
         cartao(pagina[1], "Meus jogos");
         botao("Adicionar jogo", this::escolherApp);
@@ -813,41 +826,49 @@ public class MainActivity extends Activity {
         };
     }
 
-    // Diagnóstico temporário: testa os dois mecanismos reais e documentados de mudar cor
-    // do sistema inteiro sem root — nível de saturação de acessibilidade (ColorDisplayService)
-    // e modo de cor do painel (ColorDisplayManager, só existe em alguns aparelhos).
-    private void diagnosticoSaturacao2() {
+    // Matriz de saturação (padrão de luminância Rec. 709): 1.0 = normal, >1 = mais forte
+    static String matrizSF(float s) {
+        float[] m = {
+                0.213f + 0.787f * s, 0.715f - 0.715f * s, 0.072f - 0.072f * s, 0f,
+                0.213f - 0.213f * s, 0.715f + 0.285f * s, 0.072f - 0.072f * s, 0f,
+                0.213f - 0.213f * s, 0.715f - 0.715f * s, 0.072f + 0.928f * s, 0f,
+                0f, 0f, 0f, 1f};
+        StringBuilder sb = new StringBuilder("service call SurfaceFlinger 1015 i32 1");
+        for (float v : m) sb.append(" f ").append(v);
+        return sb.append(" ; echo enviado_s=").append(s).toString();
+    }
+
+    // Guarda o modo de cor original na primeira vez, para o Restaurar conseguir voltar
+    private void testarModoCor(int valor) {
         if (!pronto()) {
             aviso("Ative o Shizuku primeiro");
             return;
         }
-        aviso("Rodando diagnóstico...");
         fila.execute(() -> {
-            StringBuilder r = new StringBuilder();
-            r.append("== Saturação de acessibilidade (padrão é 100) ==\n");
-            r.append(executar("settings get secure accessibility_display_saturation_enabled")).append("\n");
-            r.append(executar("settings get secure accessibility_display_saturation_level")).append("\n");
-            r.append("-- tentando subir pra 160 --\n");
-            r.append(executar("cmd color_display set-saturation-level 160")).append("\n");
-            r.append("valor depois: ").append(executar("settings get secure accessibility_display_saturation_level")).append("\n\n");
-            r.append("== Modo de cor do painel (nem todo aparelho tem) ==\n");
-            r.append(executar("cmd display get-color-mode 0")).append("\n");
-            r.append(executar("settings get secure display_color_mode")).append("\n");
-            r.append("-- tentando modo 2 (costuma ser \"saturado\" quando existe) --\n");
-            r.append(executar("settings put secure display_color_mode 2")).append("\n");
-            r.append("valor depois: ").append(executar("cmd display get-color-mode 0")).append("\n\n");
-            r.append("-- voltando tudo ao normal --\n");
-            r.append(executar("cmd color_display set-saturation-level 100; settings put secure display_color_mode 0"));
-            String saida = r.toString();
-            tela.post(() -> {
-                log.setText(saida);
-                new AlertDialog.Builder(this)
-                        .setTitle("Resultado do diagnóstico")
-                        .setMessage(saida)
-                        .setPositiveButton("OK", null)
-                        .show();
-            });
+            if (!prefs.contains("sat_modo_orig")) {
+                prefs.edit().putString("sat_modo_orig", executar("settings get system display_color_mode").trim()).apply();
+            }
+            String saida = executar("settings put system display_color_mode " + valor
+                    + " ; echo lido=$(settings get system display_color_mode)");
+            tela.post(() -> log.setText("> modo " + valor + "\n" + saida));
         });
+    }
+
+    private void restaurarTestesSaturacao() {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        String orig = prefs.getString("sat_modo_orig", "");
+        String voltaModo = (orig.isEmpty() || orig.equals("null"))
+                ? "settings delete system display_color_mode"
+                : "settings put system display_color_mode " + orig;
+        rodar("cmd color_display set-saturation 100; "
+                + matrizSF(1f) + " ; "
+                + "settings put secure accessibility_display_saturation_enabled 0; "
+                + "settings put secure accessibility_display_saturation_level 100; "
+                + voltaModo + " ; echo restaurado");
+        prefs.edit().remove("sat_modo_orig").apply();
     }
 
     private void escolherApp() {
