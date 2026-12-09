@@ -360,8 +360,8 @@ public class MainActivity extends Activity {
                     return c.length() > 0 ? c.toString() : "echo sem_jogos_escolhidos";
                 });
         String fabricante = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.ROOT);
-        String marca = Build.BRAND == null ? "" : Build.BRAND.toLowerCase(Locale.ROOT);
-        if (fabricante.contains("xiaomi") || marca.contains("xiaomi") || marca.contains("redmi") || marca.contains("poco")) {
+        String marcaCelular = Build.BRAND == null ? "" : Build.BRAND.toLowerCase(Locale.ROOT);
+        if (fabricante.contains("xiaomi") || marcaCelular.contains("xiaomi") || marcaCelular.contains("redmi") || marcaCelular.contains("poco")) {
             opcao("Impedir o MIUI/HyperOS de fechar o Edusensi", "O MIUI costuma matar apps em segundo plano com mais força que outras marcas; isso mantém o contador de FPS e a suspensão de apps funcionando.", "miui_vivo",
                     "dumpsys deviceidle whitelist +" + getPackageName(),
                     "dumpsys deviceidle whitelist -" + getPackageName());
