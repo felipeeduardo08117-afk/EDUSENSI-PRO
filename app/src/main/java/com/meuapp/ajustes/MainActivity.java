@@ -291,6 +291,10 @@ public class MainActivity extends Activity {
         botao("Detectar ajustes do mouse", () -> rodar(
                 "for t in system secure global; do echo [$t]; settings list $t | grep -iE 'scroll|mouse|pointer|wheel'; done; true"));
 
+        cartao(pagina[0], "Diagnóstico de saturação (temporário)");
+        texto("Testa os únicos dois jeitos REAIS e sem root de mexer na cor do sistema inteiro: o nível de saturação de acessibilidade do Android e o modo de cor do painel (se o aparelho tiver). Toque e me mande o print do resultado — depois eu tiro esse card.", 12);
+        botao("Rodar diagnóstico", this::diagnosticoSaturacao2);
+
         cartao(pagina[1], "Meus jogos");
         botao("Adicionar jogo", this::escolherApp);
         listaJogos = new LinearLayout(this);
@@ -807,6 +811,43 @@ public class MainActivity extends Activity {
                 return l;
             }
         };
+    }
+
+    // Diagnóstico temporário: testa os dois mecanismos reais e documentados de mudar cor
+    // do sistema inteiro sem root — nível de saturação de acessibilidade (ColorDisplayService)
+    // e modo de cor do painel (ColorDisplayManager, só existe em alguns aparelhos).
+    private void diagnosticoSaturacao2() {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        aviso("Rodando diagnóstico...");
+        fila.execute(() -> {
+            StringBuilder r = new StringBuilder();
+            r.append("== Saturação de acessibilidade (padrão é 100) ==\n");
+            r.append(executar("settings get secure accessibility_display_saturation_enabled")).append("\n");
+            r.append(executar("settings get secure accessibility_display_saturation_level")).append("\n");
+            r.append("-- tentando subir pra 160 --\n");
+            r.append(executar("cmd color_display set-saturation-level 160")).append("\n");
+            r.append("valor depois: ").append(executar("settings get secure accessibility_display_saturation_level")).append("\n\n");
+            r.append("== Modo de cor do painel (nem todo aparelho tem) ==\n");
+            r.append(executar("cmd display get-color-mode 0")).append("\n");
+            r.append(executar("settings get secure display_color_mode")).append("\n");
+            r.append("-- tentando modo 2 (costuma ser \"saturado\" quando existe) --\n");
+            r.append(executar("settings put secure display_color_mode 2")).append("\n");
+            r.append("valor depois: ").append(executar("cmd display get-color-mode 0")).append("\n\n");
+            r.append("-- voltando tudo ao normal --\n");
+            r.append(executar("cmd color_display set-saturation-level 100; settings put secure display_color_mode 0"));
+            String saida = r.toString();
+            tela.post(() -> {
+                log.setText(saida);
+                new AlertDialog.Builder(this)
+                        .setTitle("Resultado do diagnóstico")
+                        .setMessage(saida)
+                        .setPositiveButton("OK", null)
+                        .show();
+            });
+        });
     }
 
     private void escolherApp() {
