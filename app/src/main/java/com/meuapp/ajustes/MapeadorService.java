@@ -46,6 +46,7 @@ public class MapeadorService extends AccessibilityService {
     private final LinkedHashMap<Integer, Dedo> dedos = new LinkedHashMap<>();
     private int proximoIdToque = ID_TOQUE_INICIO;
     private boolean emVoo = false;
+    private int geracao = 0;                                     // identifica o gesto atual (ignora callbacks antigos)
     private boolean tickAgendado = false;
     private final Runnable tick = this::enviar;
 
@@ -304,26 +305,43 @@ public class MapeadorService extends AccessibilityService {
         for (Integer k : fim) dedos.remove(k);
 
         emVoo = true;
+        final int g = ++geracao;
         boolean ok = dispatchGesture(b.build(), new GestureResultCallback() {
             @Override
-            public void onCompleted(GestureDescription g) {
-                terminou();
+            public void onCompleted(GestureDescription gesto) {
+                terminou(g);
             }
 
             @Override
-            public void onCancelled(GestureDescription g) {
-                terminou();
+            public void onCancelled(GestureDescription gesto) {
+                // o sistema cancelou o gesto: os traços seguintes não existem mais, então cada dedo recomeça
+                if (g == geracao) recomecar();
+                terminou(g);
             }
         }, handler);
         if (!ok) {
-            // o sistema recusou: recomeça os dedos que continuam do ponto atual
+            // o sistema recusou: recomeça os dedos do ponto atual
+            recomecar();
             emVoo = false;
-            for (Dedo d : dedos.values()) d.ultimo = null;
+        } else {
+            // vigia: se o callback nunca chegar, libera o envio para as teclas não travarem
+            handler.postDelayed(() -> {
+                if (emVoo && g == geracao) {
+                    recomecar();
+                    terminou(g);
+                }
+            }, 300);
         }
         if (!dedos.isEmpty()) agendarTick();
     }
 
-    private void terminou() {
+    // Cada dedo volta a ser um traço novo, começando no último ponto onde estava
+    private void recomecar() {
+        for (Dedo d : dedos.values()) d.ultimo = null;
+    }
+
+    private void terminou(int g) {
+        if (g != geracao) return; // callback de um gesto antigo
         emVoo = false;
         if (!dedos.isEmpty()) agendarTick();
     }
@@ -365,6 +383,7 @@ public class MapeadorService extends AccessibilityService {
         agendados.clear();
         dedos.clear();
         emVoo = false;
+        geracao++;
         tickAgendado = false;
         for (int i = 0; i < joyTeclas.length; i++) joyTeclas[i] = false;
     }
