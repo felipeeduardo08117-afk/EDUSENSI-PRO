@@ -57,6 +57,10 @@ public class MapeadorActivity extends Activity {
         ativar.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         raiz.addView(ativar);
 
+        Button diagnostico = botao("Diagnóstico do mouse e do Shizuku");
+        diagnostico.setOnClickListener(v -> startActivity(new Intent(this, DiagnosticoMouseActivity.class)));
+        raiz.addView(diagnostico);
+
         ScrollView rolagem = new ScrollView(this);
         lista = new LinearLayout(this);
         lista.setOrientation(LinearLayout.VERTICAL);
@@ -109,8 +113,11 @@ public class MapeadorActivity extends Activity {
         EditText atraso = campo("Atraso antes do toque (ms)", atual == null ? "0" : String.valueOf(atual.atraso));
         EditText duracao = campo("Duração do toque (ms)", atual == null ? "60" : String.valueOf(atual.duracao));
         EditText depois = campo("Delay entre apertos (ms)", atual == null ? "0" : String.valueOf(atual.depois));
-        EditText passos = campo("Macro: x,y,espera;x,y,espera", atual == null ? "" : atual.passos);
-        for (EditText e : new EditText[]{x, y, atraso, duracao, depois, passos}) form.addView(e);
+        EditText repetir = campo("Repetir enquanto segura (1 = sim, 0 = não)",
+                atual == null ? "0" : (atual.repetir ? "1" : "0"));
+        EditText intervalo = campo("Intervalo da repetição (ms)",
+                atual == null ? "100" : String.valueOf(atual.intervalo));
+        for (EditText e : new EditText[]{x, y, atraso, duracao, depois, repetir, intervalo}) form.addView(e);
 
         ScrollView rolagem = new ScrollView(this);
         rolagem.addView(form);
@@ -134,7 +141,8 @@ public class MapeadorActivity extends Activity {
                         + Long.parseLong(atraso.getText().toString()) + "|"
                         + Long.parseLong(duracao.getText().toString()) + "|"
                         + Long.parseLong(depois.getText().toString()) + "|"
-                        + passos.getText().toString().trim();
+                        + (Integer.parseInt(repetir.getText().toString().trim()) == 1 ? "1" : "0") + "|"
+                        + Long.parseLong(intervalo.getText().toString().trim());
             } catch (NumberFormatException erro) {
                 aviso("Preencha números válidos.");
                 return;
