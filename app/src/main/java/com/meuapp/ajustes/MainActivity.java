@@ -381,29 +381,6 @@ public class MainActivity extends Activity {
         cartao(pagina[0], "Velocidade do ponteiro");
         barra(-7, 7, 0, "", v -> rodar("settings put system pointer_speed " + v));
 
-        cartao(pagina[0], "Velocidade de rolagem");
-        texto("Cada marca usa um nome diferente. Toque abaixo e mande um print do resultado.", 12);
-        botao("Detectar ajustes do mouse", () -> rodar(
-                "for t in system secure global; do echo [$t]; settings list $t | grep -iE 'scroll|mouse|pointer|wheel'; done; true"));
-
-        cartao(pagina[0], "Testes de saturação (temporário)");
-        texto("Cada bloco usa um método diferente. Mexa a barra ou toque no botão, veja o resultado no log abaixo e diga qual mudou a tela. No fim, toque em Restaurar tudo.", 12);
-        texto("1) Comando nativo do Android (cmd color_display)", 13);
-        barra(0, 200, 100, "%", v -> rodar("cmd color_display set-saturation " + v + " ; echo feito"));
-        texto("2) Matriz de cor do SurfaceFlinger (transação 1015)", 13);
-        barra(0, 200, 100, "%", v -> rodar(matrizSF(v / 100f)));
-        texto("3) Modo de cor do sistema (Settings system)", 13);
-        grade(new String[]{"0", "1", "2", "3", "259"}, new int[]{0, 1, 2, 3, 259},
-                v -> testarModoCor(v));
-        texto("4) Saturação de acessibilidade (Settings secure)", 13);
-        barra(0, 100, 100, "%", v -> rodar("settings put secure accessibility_display_saturation_enabled 1; "
-                + "settings put secure accessibility_display_saturation_level " + v
-                + "; echo lido=$(settings get secure accessibility_display_saturation_level)"));
-        botao("Ler matriz que o SurfaceFlinger está aplicando", () -> rodar(
-                "dumpsys SurfaceFlinger | grep -m 1 colorTransformMatrix= ; echo fim"));
-        botao("Monitorar captura de tela agora (20 s)", this::monitorarCaptura);
-        botao("Restaurar tudo ao original", this::restaurarTestesSaturacao);
-
         cartao(pagina[1], "Meus jogos");
         botao("Adicionar jogo", this::escolherApp);
         listaJogos = new LinearLayout(this);
@@ -936,75 +913,6 @@ public class MainActivity extends Activity {
                 return l;
             }
         };
-    }
-
-    // Matriz de saturação (padrão de luminância Rec. 709): 1.0 = normal, >1 = mais forte
-    static String matrizSF(float s) {
-        float[] m = {
-                0.213f + 0.787f * s, 0.715f - 0.715f * s, 0.072f - 0.072f * s, 0f,
-                0.213f - 0.213f * s, 0.715f + 0.285f * s, 0.072f - 0.072f * s, 0f,
-                0.213f - 0.213f * s, 0.715f - 0.715f * s, 0.072f + 0.928f * s, 0f,
-                0f, 0f, 0f, 1f};
-        StringBuilder sb = new StringBuilder("service call SurfaceFlinger 1015 i32 1");
-        for (float v : m) sb.append(" f ").append(v);
-        return sb.append(" ; echo enviado_s=").append(s).toString();
-    }
-
-    // Guarda o modo de cor original na primeira vez, para o Restaurar conseguir voltar
-    private void testarModoCor(int valor) {
-        if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
-            return;
-        }
-        fila.execute(() -> {
-            if (!prefs.contains("sat_modo_orig")) {
-                prefs.edit().putString("sat_modo_orig", executar("settings get system display_color_mode").trim()).apply();
-            }
-            String saida = executar("settings put system display_color_mode " + valor
-                    + " ; echo lido=$(settings get system display_color_mode)");
-            tela.post(() -> log.setText("> modo " + valor + "\n" + saida));
-        });
-    }
-
-    // Ao vivo por 20 s: mostra no log quem está capturando a tela e se algum serviço do app está rodando.
-    // Ative a saturação logo depois de tocar o botão, e fique olhando o log lá embaixo na aba Tela.
-    private void monitorarCaptura() {
-        if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
-            return;
-        }
-        aviso("Monitorando por 20 s. Ative a saturação agora.");
-        fila.execute(() -> {
-            for (int i = 0; i < 10; i++) {
-                final int t = i * 2;
-                String saida = executar("echo [" + t + "s]; dumpsys media_projection | head -25; echo ---; "
-                        + "dumpsys activity services | grep -i -E 'stretch|sensi|recording' | head -5; echo fim");
-                tela.post(() -> log.setText(saida));
-                try {
-                    Thread.sleep(2000);
-                } catch (InterruptedException ignorado) {
-                    break;
-                }
-            }
-            tela.post(() -> aviso("Monitoramento terminou"));
-        });
-    }
-
-    private void restaurarTestesSaturacao() {
-        if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
-            return;
-        }
-        String orig = prefs.getString("sat_modo_orig", "");
-        String voltaModo = (orig.isEmpty() || orig.equals("null"))
-                ? "settings delete system display_color_mode"
-                : "settings put system display_color_mode " + orig;
-        rodar("cmd color_display set-saturation 100; "
-                + matrizSF(1f) + " ; "
-                + "settings put secure accessibility_display_saturation_enabled 0; "
-                + "settings put secure accessibility_display_saturation_level 100; "
-                + voltaModo + " ; echo restaurado");
-        prefs.edit().remove("sat_modo_orig").apply();
     }
 
     private void escolherApp() {
