@@ -260,15 +260,16 @@ public class MapeadorOverlay {
         private float x0, y0;
         private int m0x, m0y;
         private boolean moveu, longo;
-        private final Runnable segurar = () -> {
-            if (!moveu) {
-                longo = true;
-                apagarTecla(codigo);
-            }
-        };
+        private final Runnable segurar;
 
-        ToqueBolha(int codigo) {
-            this.codigo = codigo;
+        ToqueBolha(int cod) {
+            this.codigo = cod;
+            this.segurar = () -> {
+                if (!moveu) {
+                    longo = true;
+                    apagarTecla(cod);
+                }
+            };
         }
 
         @Override
