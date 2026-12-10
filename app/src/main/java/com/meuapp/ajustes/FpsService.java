@@ -85,14 +85,11 @@ public class FpsService extends Service {
         contador = new TextView(this);
         contador.setText("FPS --");
         contador.setTextColor(Color.WHITE);
-        contador.setTypeface(Typeface.DEFAULT_BOLD);
-        android.graphics.drawable.GradientDrawable fundoContador = new android.graphics.drawable.GradientDrawable();
-        fundoContador.setColor(0xAA000000);
-        fundoContador.setCornerRadius(getResources().getDisplayMetrics().density * 8);
-        contador.setBackground(fundoContador);
+        contador.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        contador.setLetterSpacing(0.3f);
+        contador.setBackgroundColor(Color.BLACK);
         contador.setIncludeFontPadding(false);
-        int margem = (int) (getResources().getDisplayMetrics().density * 4);
-        contador.setPadding(margem * 2, margem, margem * 2, margem);
+        contador.setPadding(6, 2, 6, 2);
         posicao = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
