@@ -1,5 +1,7 @@
 package com.meuapp.ajustes;
 
+import android.provider.Settings;
+import android.widget.Toast;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -52,8 +54,23 @@ public class FpsService extends Service {
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .build());
         prefs = getSharedPreferences("config", MODE_PRIVATE);
-        if (contador == null) criarContador();
-        contador.setTextSize(prefs.getInt("fps_tamanho", 18));
+        // Sem a permissão "Sobrepor a outros apps", o contador não pode ser desenhado: desliga sem travar o app
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Ative 'Sobrepor a outros apps' para o contador de FPS.", Toast.LENGTH_LONG).show();
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (contador == null) {
+            try {
+                criarContador();
+            } catch (RuntimeException erro) {
+                stopForeground(true);
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+        }
+        contador.setTextSize(prefs.getInt("fps_tamanho", 14));
         if (!rodando) {
             rodando = true;
             ligado = true;
