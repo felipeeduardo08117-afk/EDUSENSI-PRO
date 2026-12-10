@@ -3,6 +3,7 @@ package com.meuapp.ajustes;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Path;
 import android.os.Handler;
@@ -22,6 +23,11 @@ import java.util.HashMap;
 public class MapeadorService extends AccessibilityService {
 
     static final String PREFIXO = "map_";
+
+    // Instância ativa do serviço (null quando o acesso está desligado)
+    static MapeadorService ativo;
+
+    private MapeadorOverlay overlay;
 
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -60,6 +66,7 @@ public class MapeadorService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         prefs = getSharedPreferences("config", MODE_PRIVATE);
+        ativo = this;
         AccessibilityServiceInfo info = getServiceInfo();
         if (info != null) {
             info.flags |= AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
@@ -70,6 +77,12 @@ public class MapeadorService extends AccessibilityService {
     @Override
     protected boolean onKeyEvent(KeyEvent e) {
         if (prefs == null) return false;
+        if (overlay != null && overlay.aguardandoTecla) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                overlay.tecla(e.getKeyCode());
+            }
+            return true;
+        }
         int tecla = e.getKeyCode();
         Config c = Config.ler(prefs.getString(PREFIXO + tecla, null));
         if (c == null) return false; // não mapeada: o jogo recebe normalmente
@@ -168,6 +181,29 @@ public class MapeadorService extends AccessibilityService {
 
     private void despachar(GestureDescription.StrokeDescription parte) {
         dispatchGesture(new GestureDescription.Builder().addStroke(parte).build(), null, null);
+    }
+
+    // Abre a janela flutuante sobre o jogo
+    public void abrirOverlay(String pacote) {
+        handler.post(() -> {
+            fecharOverlay();
+            overlay = new MapeadorOverlay(this, pacote);
+            overlay.mostrar();
+        });
+    }
+
+    public void fecharOverlay() {
+        if (overlay != null) {
+            overlay.remover();
+            overlay = null;
+        }
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        ativo = null;
+        fecharOverlay();
+        return super.onUnbind(intent);
     }
 
     @Override
