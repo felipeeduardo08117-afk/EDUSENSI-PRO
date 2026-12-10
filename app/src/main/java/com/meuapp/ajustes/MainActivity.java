@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -60,6 +61,7 @@ public class MainActivity extends Activity {
     private SeekBar barraLargura;
     private TextView novoValor;
     private int alvoLargura = 630;
+    private int ultimaOrientacao = -1;
     private boolean largTocada = false;
     private final Map<String, String> ligarCmds = new HashMap<>();
     private final Map<String, java.util.function.Supplier<String>> ligarGeradores = new HashMap<>();
@@ -98,24 +100,101 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    // Fundo preto com rede de linhas e pontos vermelhos, desenhada no código (sem imagem).
+    static class FundoRede extends android.view.View {
+        private static final int N = 34;
+        private final android.graphics.Paint linha = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint ponto = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final float[] px = new float[N];
+        private final float[] py = new float[N];
+
+        FundoRede(android.content.Context c) {
+            super(c);
+            setBackgroundColor(FUNDO);
+            java.util.Random r = new java.util.Random(2024);
+            for (int i = 0; i < N; i++) {
+                px[i] = r.nextFloat();
+                py[i] = r.nextFloat();
+            }
+            linha.setStyle(android.graphics.Paint.Style.STROKE);
+            linha.setStrokeWidth(1.2f);
+            linha.setColor(0xFFFF1A1A);
+            ponto.setStyle(android.graphics.Paint.Style.FILL);
+            ponto.setColor(0xFFFF1A1A);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            int w = getWidth(), h = getHeight();
+            if (w == 0 || h == 0) return;
+            float dist = Math.min(w, h) * 0.36f;
+            for (int i = 0; i < N; i++) {
+                for (int j = i + 1; j < N; j++) {
+                    float dx = (px[i] - px[j]) * w, dy = (py[i] - py[j]) * h;
+                    float d = (float) Math.sqrt(dx * dx + dy * dy);
+                    if (d < dist) {
+                        linha.setAlpha((int) (255 * (1f - d / dist) * 0.32f));
+                        c.drawLine(px[i] * w, py[i] * h, px[j] * w, py[j] * h, linha);
+                    }
+                }
+            }
+            for (int i = 0; i < N; i++) {
+                ponto.setAlpha(i % 4 == 0 ? 140 : 90);
+                c.drawCircle(px[i] * w, py[i] * h, (i % 4 == 0) ? 3.2f : 2f, ponto);
+            }
+        }
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("config", MODE_PRIVATE);
         startService(new Intent(this, LimpezaService.class));
 
+        // Em paisagem: coluna da esquerda (logo, status e abas) + coluna da direita (conteúdo).
+        // Em retrato: tudo empilhado, como antes.
+        ultimaOrientacao = getResources().getConfiguration().orientation;
+        boolean paisagem = ultimaOrientacao == Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout base = new LinearLayout(this);
-        base.setOrientation(LinearLayout.VERTICAL);
-        base.setBackgroundColor(FUNDO);
+        base.setOrientation(paisagem ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         base.setFitsSystemWindows(true);
         base.setPadding(32, 24, 32, 0);
-        setContentView(base);
+        android.widget.FrameLayout raizFundo = new android.widget.FrameLayout(this);
+        raizFundo.addView(new FundoRede(this), new android.widget.FrameLayout.LayoutParams(-1, -1));
+        raizFundo.addView(base, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        setContentView(raizFundo);
 
-        raiz = base;
+        LinearLayout colEsq = new LinearLayout(this);
+        colEsq.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout colDir = new LinearLayout(this);
+        colDir.setOrientation(LinearLayout.VERTICAL);
+        if (paisagem) {
+            base.addView(colEsq, new LinearLayout.LayoutParams(0, -1, 0.38f));
+            base.addView(colDir, new LinearLayout.LayoutParams(0, -1, 0.62f));
+            colDir.setPadding(24, 0, 0, 0);
+            raiz = colEsq;
+        } else {
+            raiz = base;
+        }
         LinearLayout marca = linha();
         marca.setGravity(Gravity.CENTER_VERTICAL);
         marca.setPadding(6, 8, 6, 0);
         raiz.addView(marca);
+        // Logo: quadradinho com gradiente vermelho e a letra E, ao lado do nome
+        TextView logoE = new TextView(this);
+        logoE.setText("E");
+        logoE.setTextSize(22);
+        logoE.setTypeface(Typeface.DEFAULT_BOLD);
+        logoE.setTextColor(Color.WHITE);
+        logoE.setGravity(Gravity.CENTER);
+        GradientDrawable gLogo = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFFF3B3B, 0xFFB00020});
+        gLogo.setCornerRadius(16);
+        logoE.setBackground(gLogo);
+        LinearLayout.LayoutParams plogo = new LinearLayout.LayoutParams(56, 56);
+        plogo.rightMargin = 14;
+        marca.addView(logoE, plogo);
         TextView nome1 = new TextView(this);
         nome1.setText("EDUSENSI");
         nome1.setTextSize(27);
@@ -149,12 +228,22 @@ public class MainActivity extends Activity {
         raiz.addView(conectar);
 
         LinearLayout abas = linha();
-        HorizontalScrollView abasScroll = new HorizontalScrollView(this);
-        abasScroll.setHorizontalScrollBarEnabled(false);
-        abasScroll.addView(abas);
-        base.addView(abasScroll);
+        if (paisagem) {
+            // Em paisagem as abas ficam uma embaixo da outra, na coluna da esquerda
+            abas.setOrientation(LinearLayout.VERTICAL);
+            colEsq.addView(abas, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            HorizontalScrollView abasScroll = new HorizontalScrollView(this);
+            abasScroll.setHorizontalScrollBarEnabled(false);
+            abasScroll.addView(abas);
+            base.addView(abasScroll);
+        }
         ScrollView scroll = new ScrollView(this);
-        base.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (paisagem) {
+            colDir.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
+        } else {
+            base.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        }
         LinearLayout paginas = new LinearLayout(this);
         paginas.setOrientation(LinearLayout.VERTICAL);
         paginas.setPadding(0, 0, 0, 80);
@@ -180,7 +269,13 @@ public class MainActivity extends Activity {
             aba[i].setTypeface(Typeface.DEFAULT_BOLD);
             int padAba = (int) (18 * densidadeAba);
             aba[i].setPadding(padAba, 0, padAba, 0);
-            abas.addView(aba[i], new LinearLayout.LayoutParams(-2, -2));
+            if (paisagem) {
+                LinearLayout.LayoutParams pAba = new LinearLayout.LayoutParams(-1, -2);
+                pAba.bottomMargin = (int) (8 * densidadeAba);
+                abas.addView(aba[i], pAba);
+            } else {
+                abas.addView(aba[i], new LinearLayout.LayoutParams(-2, -2));
+            }
         }
 
         cartao(pagina[0], "Largura mínima");
@@ -359,6 +454,12 @@ public class MainActivity extends Activity {
         opcao("Modo desempenho", "Desliga economia de energia e bateria adaptável.", "energia",
                 "settings put global low_power 0; settings put global adaptive_battery_management_enabled 0; settings put system psm_switch 0",
                 "settings put global adaptive_battery_management_enabled 1");
+        opcao("Limitar processos em segundo plano", "Deixa no máximo 2 processos de apps rodando em segundo plano. Libera CPU e RAM pro jogo. Ao desligar, volta ao padrão do Android.", "limite_bg",
+                "settings put global background_process_limit 2",
+                "settings delete global background_process_limit");
+        opcao("Reduzir trabalho do Google em segundo plano", "Impede os serviços do Google de rodarem sem você abrir apps. Pode atrasar notificações e sincronização enquanto estiver ligado.", "gms_bg",
+                "cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND ignore",
+                "cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND allow");
         botao("Driver gráfico por jogo", this::escolherJogoDriver);
         TextView dDrv = texto("Prioridade de driver para o jogo escolhido. Só tem efeito se o aparelho tiver driver de jogo instalado. Use Turbo depois para reabrir o jogo.", 12);
         dDrv.setTextColor(0xFF8A8A99);
@@ -444,6 +545,16 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         atualizarStatus();
+    }
+
+    // O manifesto avisa o app do giro sem recriar a tela; aqui a gente recria só quando a
+    // orientação muda de verdade, pra montar o layout de retrato ou de paisagem.
+    @Override
+    public void onConfigurationChanged(Configuration novo) {
+        super.onConfigurationChanged(novo);
+        if (novo.orientation != ultimaOrientacao) {
+            recreate();
+        }
     }
 
     @Override
@@ -1478,8 +1589,8 @@ public class MainActivity extends Activity {
         ptl.bottomMargin = 18;
         c.addView(tituloLinha, ptl);
         View marcador = new View(this);
-        GradientDrawable gm = new GradientDrawable();
-        gm.setColor(DESTAQUE);
+        GradientDrawable gm = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{DESTAQUE, 0xFF8B5CF6});
         gm.setCornerRadius(4);
         marcador.setBackground(gm);
         LinearLayout.LayoutParams pm = new LinearLayout.LayoutParams(8, 26);
