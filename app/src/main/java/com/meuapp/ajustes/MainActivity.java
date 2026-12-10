@@ -395,7 +395,7 @@ public class MainActivity extends Activity {
         raiz.addView(criarBotao("Desligar contador",
                 () -> stopService(new Intent(this, FpsService.class))));
         texto("Tamanho", 14);
-        barra(10, 48, prefs.getInt("fps_tamanho", 18), "", v -> {
+        barra(10, 48, prefs.getInt("fps_tamanho", 14), "", v -> {
             prefs.edit().putInt("fps_tamanho", v).apply();
             if (FpsService.ligado) ligarFps();
         });
@@ -970,14 +970,29 @@ public class MainActivity extends Activity {
         }
     }
 
+    // Abre o jogo, liga o contador de FPS e mostra a janela flutuante do Mouse Pro
+    private void abrirComMapeador(String pacote) {
+        if (MapeadorService.ativo == null) {
+            aviso("Ative o Mouse Pro do Edusensi nas configurações de acessibilidade.");
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return;
+        }
+        jogar(pacote, false);
+        if (!FpsService.ligado) startForegroundService(new Intent(this, FpsService.class));
+        tela.postDelayed(() -> {
+            if (MapeadorService.ativo != null) MapeadorService.ativo.abrirOverlay(pacote);
+        }, 1500);
+    }
+
     private void menuJogo(String pacote) {
-        String[] opcoes = {"Jogar", "Turbinar e jogar", "Remover da lista"};
+        String[] opcoes = {"Jogar", "Turbinar e jogar", "Abrir com mapeador", "Remover da lista"};
         new AlertDialog.Builder(this)
                 .setTitle(nome(pacote))
                 .setItems(opcoes, (d, n) -> {
                     if (n == 0) jogar(pacote, false);
                     if (n == 1) jogar(pacote, true);
-                    if (n == 2) {
+                    if (n == 2) abrirComMapeador(pacote);
+                    if (n == 3) {
                         Set<String> s = jogos();
                         s.remove(pacote);
                         prefs.edit().putStringSet("jogos", s).apply();
