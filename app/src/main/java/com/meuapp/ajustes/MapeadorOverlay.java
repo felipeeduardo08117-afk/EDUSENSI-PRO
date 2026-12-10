@@ -777,7 +777,7 @@ public class MapeadorOverlay {
 
     private void montarJoy() {
         conteudoJoy.removeAllViews();
-        conteudoJoy.addView(linhaNum("Tamanho (dp)", 40, 120, 1, 0, numJoy(), m -> redesenharBolhas()));
+        conteudoJoy.addView(linhaNum("Tamanho (dp)", 20, 250, 1, 0, numJoy(), m -> redesenharBolhas()));
         conteudoJoy.addView(texto("Use W A S D para andar. Com o joystick ligado, essas teclas não passam para o jogo.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
         conteudoJoy.addView(tile("Apagar joystick", "Remove o joystick da tela", () -> {
