@@ -33,6 +33,21 @@
                 android:value="contador de fps sobre os jogos" />
         </service>
         <service
+            android:name=".MapeadorService"
+            android:exported="false"
+            android:label="Mouse Pro do Edusensi"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/acessibilidade_mapeador" />
+        </service>
+        <activity
+            android:name=".MapeadorActivity"
+            android:exported="false" />
+        <service
             android:name=".LimpezaService"
             android:exported="false"
             android:stopWithTask="false" />
