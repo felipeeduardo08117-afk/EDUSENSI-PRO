@@ -47,6 +47,9 @@
         <activity
             android:name=".MapeadorActivity"
             android:exported="false" />
+        <activity
+            android:name=".DiagnosticoMouseActivity"
+            android:exported="false" />
         <service
             android:name=".LimpezaService"
             android:exported="false"
