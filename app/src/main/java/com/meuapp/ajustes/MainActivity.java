@@ -978,7 +978,13 @@ public class MainActivity extends Activity {
             return;
         }
         jogar(pacote, false);
-        if (!FpsService.ligado) startForegroundService(new Intent(this, FpsService.class));
+        if (!FpsService.ligado) {
+            if (Settings.canDrawOverlays(this)) {
+                startForegroundService(new Intent(this, FpsService.class));
+            } else {
+                aviso("Contador de FPS sem permissão: ative 'Sobrepor a outros apps' para o Edusensi.");
+            }
+        }
         tela.postDelayed(() -> {
             if (MapeadorService.ativo != null) MapeadorService.ativo.abrirOverlay(pacote);
         }, 1500);
