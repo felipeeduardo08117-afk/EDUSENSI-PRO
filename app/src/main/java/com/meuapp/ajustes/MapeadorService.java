@@ -3,7 +3,6 @@ package com.meuapp.ajustes;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
-import android.accessibilityservice.GestureResultCallback;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Path;
