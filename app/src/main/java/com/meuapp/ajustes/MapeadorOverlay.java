@@ -25,13 +25,15 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 // Mouse Pro: central flutuante sobre o jogo.
-// - Botão E arrastável abre a central (ajuste de largura, opacidade e tamanho).
-// - Editar HUD: adicionar tecla (lista), vista, joystick, modo de edição, salvar, perfis 1-3.
-// - Toque duplo numa bolinha abre as opções dela (tipo de toque, atraso, duração, delay, trocar tecla).
-// - Os valores são guardados em prefs "config"; teclas em "map_<codigo>", joystick em "joy", vista em "vista".
+// - Botão E arrastável abre a central.
+// - Editar HUD: liga o modo de edição (bolinhas arrastáveis) até apertar Salvar.
+// - Toque 2 vezes numa bolinha abre as opções dela.
+// - Valores com uma casa decimal; os botões + e - aceleram quando você segura.
+// - Prefs: teclas em "map_<codigo>", joystick em "joy", vista em "vista"; ajustes globais em "config".
 public class MapeadorOverlay {
 
     private static final int BASE = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -42,7 +44,7 @@ public class MapeadorOverlay {
     static final int NENHUM = -999;
     static final int JOY = -1;
     static final int VISTA = -2;
-    private static final int LARGURA_CARTAO = 300;
+    private static final int LARGURA_CARTAO = 340;
 
     // Teclas que aparecem na lista para adicionar
     private static final List<Integer> TECLAS = new ArrayList<>();
@@ -59,11 +61,16 @@ public class MapeadorOverlay {
         for (int c : extra) TECLAS.add(c);
     }
 
-    // Valor numérico editável por - e +
+    // Valor editável. Para casas = 1, o valor guardado é em décimos (15 = 1,5).
     interface Num {
         int ler();
 
         void gravar(int v);
+    }
+
+    // Ação dos botões + e -; "mult" acelera quando o botão é segurado
+    private interface Acao {
+        void rodar(int mult);
     }
 
     private final MapeadorService servico;
@@ -82,7 +89,7 @@ public class MapeadorOverlay {
             paginaVista, paginaPerfil, paginaAjustes;
     private LinearLayout conteudoTeclas, conteudoConfig, conteudoJoy, conteudoVista;
     private final LinearLayout[] perfilTiles = new LinearLayout[3];
-    private TextView txtFps, txtEdicao;
+    private TextView txtFps;
 
     private boolean editando = false;
     private boolean mostrando = false;
@@ -253,7 +260,7 @@ public class MapeadorOverlay {
 
         // Páginas
         paginaPrincipal = pagina(null, null, c);
-        paginaPrincipal.addView(tile("Editar HUD", "Teclas, vista, joystick e perfis", () -> mostrarPagina(paginaHud)));
+        paginaPrincipal.addView(tile("Editar HUD", "Mover teclas, vista e joystick", () -> mostrarPagina(paginaHud)));
         LinearLayout fpsTile = tile("Contador de FPS", "", this::alternarFps);
         txtFps = (TextView) fpsTile.getChildAt(1);
         paginaPrincipal.addView(fpsTile);
@@ -263,20 +270,19 @@ public class MapeadorOverlay {
                 () -> servico.fecharOverlay()));
 
         paginaHud = pagina("Editar HUD", paginaPrincipal, c);
+        paginaHud.addView(texto("Arraste as bolinhas. Toque 2 vezes numa bolinha para configurar. "
+                        + "Toque em Salvar para deixar fixas.",
+                11, 0xFF8A8A99, Typeface.NORMAL));
         paginaHud.addView(tile("Adicionar tecla", "Escolha a tecla na lista", () -> {
             montarTeclas();
             mostrarPagina(paginaTeclas);
         }));
         paginaHud.addView(tile("Adicionar vista", "Sensibilidade e aceleração do mouse", this::adicionarVista));
         paginaHud.addView(tile("Adicionar joystick", "Movimento com W A S D", this::adicionarJoystick));
-        LinearLayout edicaoTile = tile("Modo de edição", "", () -> {
-            setEdicao(!editando);
-            toast(editando ? "Arraste as teclas. Toque 2 vezes numa bolinha para configurar."
-                    : "Posições travadas.");
-        });
-        txtEdicao = (TextView) edicaoTile.getChildAt(1);
-        paginaHud.addView(edicaoTile);
-        paginaHud.addView(tile("Salvar", "Guarda o HUD no perfil em uso", this::salvarPerfilAtivo));
+        paginaHud.addView(tile("Salvar", "Guarda o HUD no perfil em uso e trava as posições", () -> {
+            salvarPerfilAtivo();
+            setEdicao(false);
+        }));
         paginaHud.addView(tile("Ver perfil", "Perfis 1, 2 e 3", () -> mostrarPagina(paginaPerfil)));
 
         paginaTeclas = pagina("Adicionar tecla", paginaHud, c);
@@ -305,7 +311,7 @@ public class MapeadorOverlay {
         paginaPerfil = pagina("Perfis", paginaHud, c);
         for (int n = 1; n <= 3; n++) {
             final int numero = n;
-            LinearLayout pt = tile("Perfil " + n, "", () -> carregarSlot(numero));
+            LinearLayout pt = tile("Perfil " + n, "", () -> selecionarSlot(numero));
             pt.setOnLongClickListener(v -> {
                 salvarSlot(numero);
                 return true;
@@ -313,17 +319,18 @@ public class MapeadorOverlay {
             perfilTiles[n - 1] = pt;
             paginaPerfil.addView(pt);
         }
-        paginaPerfil.addView(texto("Toque para carregar. Segure para salvar o HUD atual nesse perfil.",
+        paginaPerfil.addView(texto("Toque para usar o perfil (se estiver vazio, salva o HUD atual nele). "
+                        + "Segure para sobrescrever com o HUD atual.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
 
         paginaAjustes = pagina("Ajustes", paginaPrincipal, c);
-        paginaAjustes.addView(linhaNum("Opacidade do menu (%)", 40, 100, 5, numPref("op_menu", 95),
-                this::aplicarVisual));
-        paginaAjustes.addView(linhaNum("Opacidade dos botões (%)", 20, 100, 5, numPref("op_botoes", 90),
-                this::aplicarVisual));
-        paginaAjustes.addView(linhaNum("Tamanho das teclas (dp)", 34, 90, 2, numPref("tam_teclas", 52),
-                this::aplicarVisual));
-        paginaAjustes.addView(texto("Deixe o menu transparente para ver o tamanho das teclas no jogo.",
+        paginaAjustes.addView(linhaNum("Opacidade do menu (%)", 0, 100, 1, 0, numPref("op_menu", 95),
+                m -> aplicarVisual()));
+        paginaAjustes.addView(linhaNum("Opacidade dos botões (%)", 0, 100, 1, 0, numPref("op_botoes", 90),
+                m -> aplicarVisual()));
+        paginaAjustes.addView(linhaNum("Tamanho das teclas (dp)", 34, 90, 1, 0, numPref("tam_teclas", 52),
+                m -> aplicarVisual()));
+        paginaAjustes.addView(texto("Com opacidade 0 o menu e as teclas ficam invisíveis.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
 
         return c;
@@ -356,7 +363,7 @@ public class MapeadorOverlay {
     private void mostrarPagina(LinearLayout p) {
         for (LinearLayout q : todasPaginas) q.setVisibility(q == p ? View.VISIBLE : View.GONE);
         if (p == paginaPrincipal) atualizarTxtFps();
-        if (p == paginaHud) atualizarTxtEdicao();
+        if (p == paginaHud) setEdicao(true); // Editar HUD: já pode mover as bolinhas
         if (p == paginaPerfil) atualizarPerfis();
         atualizarMenu();
     }
@@ -459,13 +466,41 @@ public class MapeadorOverlay {
         t.setBackground(oval(0xFF2A2A3A));
         t.setTag("botao");
         t.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
-        efeitoToque(t);
         return t;
     }
 
-    // Linha com nome, valor e botões - e +
-    private LinearLayout linhaNum(String titulo, final int min, final int max, final int passo,
-                                  final Num n, final Runnable depois) {
+    // Botão + ou -: um toque mexe 1 passo; segurando, repete e acelera
+    private void segurarParaRepetir(final TextView v, final Acao acao) {
+        final long[] inicio = new long[1];
+        final Runnable[] repetir = new Runnable[1];
+        repetir[0] = () -> {
+            long t = System.currentTimeMillis() - inicio[0];
+            int mult = t > 2000 ? 10 : t > 800 ? 5 : 1;
+            acao.rodar(mult);
+            long intervalo = t < 800 ? 150 : t < 2000 ? 80 : 40;
+            tela.postDelayed(repetir[0], intervalo);
+        };
+        v.setOnTouchListener((x, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pintar(v, true);
+                    inicio[0] = System.currentTimeMillis();
+                    acao.rodar(1);
+                    tela.postDelayed(repetir[0], 350);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    pintar(v, false);
+                    tela.removeCallbacks(repetir[0]);
+                    return true;
+            }
+            return true;
+        });
+    }
+
+    // Linha com nome, valor e botões - e +. "casas" = 1 mostra com uma casa decimal (0,1 em 0,1).
+    private LinearLayout linhaNum(String titulo, final int min, final int max, final int passo, final int casas,
+                                  final Num n, final Acao depois) {
         LinearLayout linha = new LinearLayout(servico);
         linha.setOrientation(LinearLayout.HORIZONTAL);
         linha.setGravity(Gravity.CENTER_VERTICAL);
@@ -476,27 +511,32 @@ public class MapeadorOverlay {
         linha.setLayoutParams(lp);
 
         linha.addView(texto(titulo, 13, Color.WHITE, Typeface.BOLD), new LinearLayout.LayoutParams(0, -2, 1f));
-        final TextView val = texto(String.valueOf(n.ler()), 14, 0xFFFF1A1A, Typeface.BOLD);
+        final TextView val = texto(formatar(n.ler(), casas), 14, 0xFFFF1A1A, Typeface.BOLD);
         val.setGravity(Gravity.CENTER);
-        val.setMinWidth(dp(44));
+        val.setMinWidth(dp(56));
         TextView menos = botaoAjuste("-");
         TextView mais = botaoAjuste("+");
-        menos.setOnClickListener(v -> {
-            int nv = Math.max(min, n.ler() - passo);
+        segurarParaRepetir(menos, mult -> {
+            int nv = Math.max(min, n.ler() - passo * mult);
             n.gravar(nv);
-            val.setText(String.valueOf(nv));
-            if (depois != null) depois.run();
+            val.setText(formatar(nv, casas));
+            if (depois != null) depois.rodar(mult);
         });
-        mais.setOnClickListener(v -> {
-            int nv = Math.min(max, n.ler() + passo);
+        segurarParaRepetir(mais, mult -> {
+            int nv = Math.min(max, n.ler() + passo * mult);
             n.gravar(nv);
-            val.setText(String.valueOf(nv));
-            if (depois != null) depois.run();
+            val.setText(formatar(nv, casas));
+            if (depois != null) depois.rodar(mult);
         });
         linha.addView(menos);
         linha.addView(val);
         linha.addView(mais);
         return linha;
+    }
+
+    private static String formatar(int v, int casas) {
+        if (casas == 1) return String.format(Locale.forLanguageTag("pt-BR"), "%.1f", v / 10f);
+        return String.valueOf(v);
     }
 
     private Num numPref(final String chave, final int padrao) {
@@ -511,13 +551,13 @@ public class MapeadorOverlay {
         };
     }
 
-    // Campos da tecla selecionada: 0 = atraso, 1 = duração, 2 = delay entre toques
+    // Campos da tecla selecionada: 0 = atraso, 1 = duração, 2 = delay, 3 = intervalo da repetição
     private Num numTecla(final int campo) {
         return new Num() {
             public int ler() {
                 MapeadorService.Config c = lerTecla(teclaSel);
                 if (c == null) return 0;
-                return (int) (campo == 0 ? c.atraso : campo == 1 ? c.duracao : c.depois);
+                return (int) (campo == 0 ? c.atraso : campo == 1 ? c.duracao : campo == 2 ? c.depois : c.intervalo);
             }
 
             public void gravar(int v) {
@@ -525,7 +565,8 @@ public class MapeadorOverlay {
                 if (c == null) return;
                 if (campo == 0) c.atraso = v;
                 else if (campo == 1) c.duracao = v;
-                else c.depois = v;
+                else if (campo == 2) c.depois = v;
+                else c.intervalo = v;
                 gravarTecla(teclaSel, c);
             }
         };
@@ -577,13 +618,7 @@ public class MapeadorOverlay {
         }
     }
 
-    private void atualizarTxtEdicao() {
-        if (txtEdicao != null) {
-            txtEdicao.setText(editando ? "Ligado. Arraste as bolinhas." : "Desligado. Toque para mover.");
-        }
-    }
-
-    // Aplica opacidade do menu e redesenha as bolinhas com o novo tamanho
+    // Opacidade do menu e tamanho/opacidade das bolinhas
     private void aplicarVisual() {
         if (cartao != null) cartao.setAlpha(prefs.getInt("op_menu", 95) / 100f);
         if (camada != null) redesenharBolhas();
@@ -593,7 +628,6 @@ public class MapeadorOverlay {
         editando = v;
         camadaPar.flags = BASE | (editando ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
         janelas.updateViewLayout(camada, camadaPar);
-        atualizarTxtEdicao();
     }
 
     // ---------- Teclas ----------
@@ -622,11 +656,11 @@ public class MapeadorOverlay {
             return;
         }
         prefs.edit().putString(MapeadorService.PREFIXO + codigo,
-                "tap|" + (telaLarg / 2) + "|" + (telaAlt / 2) + "|0|60|0|").apply();
-        if (!editando) setEdicao(true);
+                "tap|" + (telaLarg / 2) + "|" + (telaAlt / 2) + "|0|60|0|0|100").apply();
+        setEdicao(true);
         redesenharBolhas();
         montarTeclas();
-        toast("Tecla " + nomeTecla(codigo) + " adicionada. Arraste e toque 2 vezes para configurar.");
+        toast("Tecla " + nomeTecla(codigo) + " adicionada.");
     }
 
     private void capturarFisica() {
@@ -653,7 +687,6 @@ public class MapeadorOverlay {
         if (trocandoDe != NENHUM) {
             int antiga = trocandoDe;
             trocandoDe = NENHUM;
-            String chave = MapeadorService.PREFIXO + codigo;
             if (antiga == codigo) {
                 toast("Mesma tecla. Nada mudou.");
             } else if (jaTem(codigo)) {
@@ -661,7 +694,8 @@ public class MapeadorOverlay {
             } else {
                 String valor = prefs.getString(MapeadorService.PREFIXO + antiga, null);
                 if (valor != null) {
-                    prefs.edit().remove(MapeadorService.PREFIXO + antiga).putString(chave, valor).apply();
+                    prefs.edit().remove(MapeadorService.PREFIXO + antiga)
+                            .putString(MapeadorService.PREFIXO + codigo, valor).apply();
                     teclaSel = codigo;
                     toast("Tecla trocada para " + nomeTecla(codigo) + ".");
                 }
@@ -685,7 +719,7 @@ public class MapeadorOverlay {
         toast("Aperte a nova tecla para trocar " + nomeTecla(teclaSel) + ".");
     }
 
-    // Opções de uma tecla: tipo de toque, atraso, duração, delay, trocar e apagar
+    // Opções de uma tecla: tipo de toque, atraso, duração, delay, repetição, trocar e apagar
     private void montarConfig() {
         conteudoConfig.removeAllViews();
         MapeadorService.Config c = lerTecla(teclaSel);
@@ -698,12 +732,20 @@ public class MapeadorOverlay {
         tipos.addView(chip("Segurar", c.modo.equals("hold"), () -> setModo("hold")));
         tipos.addView(chip("Macro", c.modo.equals("macro"), () -> setModo("macro")));
         conteudoConfig.addView(tipos);
-        conteudoConfig.addView(linhaNum("Atraso (ms)", 0, 1000, 10, numTecla(0), null));
-        conteudoConfig.addView(linhaNum("Duração do toque (ms)", 5, 500, 5, numTecla(1), null));
-        conteudoConfig.addView(linhaNum("Delay entre toques (ms)", 0, 1000, 10, numTecla(2), null));
-        conteudoConfig.addView(texto("Macro toca na posição da bolinha, uma vez por aperto.",
-                11, 0xFF8A8A99, Typeface.NORMAL));
-        conteudoConfig.addView(tile("Trocar tecla", "Aperte a nova tecla no jogo", this::iniciarTroca));
+        conteudoConfig.addView(linhaNum("Atraso (ms)", 0, 1000, 1, 0, numTecla(0), null));
+        conteudoConfig.addView(linhaNum("Duração do toque (ms)", 1, 500, 1, 0, numTecla(1), null));
+        conteudoConfig.addView(linhaNum("Delay entre toques (ms)", 0, 1000, 1, 0, numTecla(2), null));
+        if (c.modo.equals("macro")) {
+            conteudoConfig.addView(tile("Repetir enquanto segura", c.repetir ? "Ligado" : "Desligado", () -> {
+                MapeadorService.Config x = lerTecla(teclaSel);
+                if (x == null) return;
+                x.repetir = !x.repetir;
+                gravarTecla(teclaSel, x);
+                montarConfig();
+            }));
+            conteudoConfig.addView(linhaNum("Duração da repetição (ms)", 20, 2000, 1, 0, numTecla(3), null));
+        }
+        conteudoConfig.addView(tile("Trocar tecla", "Aperte a nova tecla no teclado", this::iniciarTroca));
         conteudoConfig.addView(tile("Apagar tecla", "Remove a bolinha do HUD", () -> {
             prefs.edit().remove(MapeadorService.PREFIXO + teclaSel).apply();
             redesenharBolhas();
@@ -715,9 +757,6 @@ public class MapeadorOverlay {
         MapeadorService.Config c = lerTecla(teclaSel);
         if (c == null) return;
         c.modo = modo;
-        if (modo.equals("macro") && c.passos.isEmpty()) {
-            c.passos = (int) c.x + "," + (int) c.y + ",100";
-        }
         gravarTecla(teclaSel, c);
         redesenharBolhas();
         montarConfig();
@@ -731,14 +770,14 @@ public class MapeadorOverlay {
             return;
         }
         prefs.edit().putString("joy", (telaLarg / 4) + "|" + (telaAlt * 3 / 4) + "|" + dp(60)).apply();
-        if (!editando) setEdicao(true);
+        setEdicao(true);
         redesenharBolhas();
         toast("Joystick adicionado. Arraste e toque 2 vezes para configurar.");
     }
 
     private void montarJoy() {
         conteudoJoy.removeAllViews();
-        conteudoJoy.addView(linhaNum("Tamanho (dp)", 40, 120, 4, numJoy(), this::redesenharBolhas));
+        conteudoJoy.addView(linhaNum("Tamanho (dp)", 40, 120, 1, 0, numJoy(), m -> redesenharBolhas()));
         conteudoJoy.addView(texto("Use W A S D para andar. Com o joystick ligado, essas teclas não passam para o jogo.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
         conteudoJoy.addView(tile("Apagar joystick", "Remove o joystick da tela", () -> {
@@ -755,7 +794,7 @@ public class MapeadorOverlay {
             prefs.edit().putString("vista", (telaLarg * 3 / 4) + "|" + (telaAlt / 2)).apply();
             redesenharBolhas();
         }
-        if (!editando) setEdicao(true);
+        setEdicao(true);
         montarVista();
         reabrir(paginaVista);
     }
@@ -765,9 +804,9 @@ public class MapeadorOverlay {
         conteudoVista.addView(texto("Sensibilidade e teclas ficam salvas no perfil. O movimento da vista "
                         + "ainda não está ligado nesta versão.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
-        conteudoVista.addView(linhaNum("Sensibilidade X", 10, 300, 5, numPref("vista_sx", 100), null));
-        conteudoVista.addView(linhaNum("Sensibilidade Y", 10, 300, 5, numPref("vista_sy", 100), null));
-        conteudoVista.addView(linhaNum("Aceleração (0-10)", 0, 10, 1, numPref("vista_acc", 5), null));
+        conteudoVista.addView(linhaNum("Sensibilidade X", 10, 3000, 1, 1, numPref("vista_sx", 1000), null));
+        conteudoVista.addView(linhaNum("Sensibilidade Y", 10, 3000, 1, 1, numPref("vista_sy", 1000), null));
+        conteudoVista.addView(linhaNum("Aceleração (0 a 10)", 0, 100, 1, 1, numPref("vista_acc", 50), null));
         conteudoVista.addView(texto("Quanto maior a aceleração, menos a rapidez do arrasto conta.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
         boolean link = prefs.getInt("vista_link", 0) == 1;
@@ -820,8 +859,7 @@ public class MapeadorOverlay {
 
         float[] j = lerNums(prefs.getString("joy", null), 3);
         if (j != null) {
-            int d = (int) (j[2] * 2);
-            addBolha(JOY, j[0], j[1], d, alpha, "WASD", 0x33FF1A1A, 0xCCFF1A1A);
+            addBolha(JOY, j[0], j[1], (int) (j[2] * 2), alpha, "WASD", 0x33FF1A1A, 0xCCFF1A1A);
         }
         float[] v = lerNums(prefs.getString("vista", null), 2);
         if (v != null) {
@@ -929,9 +967,7 @@ public class MapeadorOverlay {
     }
 
     private void gravarTecla(int codigo, MapeadorService.Config c) {
-        prefs.edit().putString(MapeadorService.PREFIXO + codigo,
-                c.modo + "|" + (int) c.x + "|" + (int) c.y + "|" + c.atraso + "|" + c.duracao + "|" + c.depois
-                        + "|" + c.passos).apply();
+        prefs.edit().putString(MapeadorService.PREFIXO + codigo, c.texto()).apply();
     }
 
     // Lê "a|b|c" com n números; null se não existir ou estiver errado
@@ -963,6 +999,15 @@ public class MapeadorOverlay {
         salvarSlot(perfilAtivo);
     }
 
+    // Toque no perfil: usa o perfil. Se estiver vazio, salva o HUD atual nele.
+    private void selecionarSlot(int n) {
+        if (prefs.getString(chaveSlot(n), null) == null) {
+            salvarSlot(n);
+        } else {
+            carregarSlot(n);
+        }
+    }
+
     private void salvarSlot(int n) {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
@@ -973,21 +1018,18 @@ public class MapeadorOverlay {
         }
         prefs.edit().putString(chaveSlot(n), sb.toString()).putInt("perfil_ativo_" + pacote, n).apply();
         perfilAtivo = n;
-        toast("Perfil " + n + " salvo.");
+        toast("Perfil " + n + " salvo e em uso.");
         atualizarPerfis();
     }
 
     private void carregarSlot(int n) {
         String dados = prefs.getString(chaveSlot(n), null);
-        if (dados == null) {
-            toast("Perfil " + n + " está vazio. Segure para salvar nele.");
-            return;
-        }
+        if (dados == null) return;
         aplicarDados(dados);
         perfilAtivo = n;
         prefs.edit().putInt("perfil_ativo_" + pacote, n).apply();
         redesenharBolhas();
-        toast("Perfil " + n + " carregado.");
+        toast("Perfil " + n + " em uso.");
         atualizarPerfis();
     }
 
