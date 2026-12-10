@@ -40,6 +40,8 @@ public class LimpezaService extends Service {
         DESLIGAR.put("wifi", "cmd wifi force-low-latency-mode disabled; ");
         DESLIGAR.put("dnd", "cmd notification set_dnd off; ");
         DESLIGAR.put("dados", "cmd netpolicy set restrict-background false; ");
+        DESLIGAR.put("limite_bg", "settings delete global background_process_limit; ");
+        DESLIGAR.put("gms_bg", "cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND allow; ");
     }
 
     // Desliga todos os filtros de cor
