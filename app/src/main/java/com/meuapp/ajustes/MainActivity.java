@@ -381,6 +381,9 @@ public class MainActivity extends Activity {
         cartao(pagina[0], "Velocidade do ponteiro");
         barra(-7, 7, 0, "", v -> rodar("settings put system pointer_speed " + v));
 
+        cartao(pagina[1], "Mouse Pro (mapeador de teclas)");
+        botao("Abrir o mapeador de teclas", () -> startActivity(new Intent(MainActivity.this, MapeadorActivity.class)));
+
         cartao(pagina[1], "Meus jogos");
         botao("Adicionar jogo", this::escolherApp);
         listaJogos = new LinearLayout(this);
