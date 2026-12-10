@@ -3,6 +3,7 @@ package com.meuapp.ajustes;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
+import android.accessibilityservice.GestureResultCallback;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Path;
@@ -12,14 +13,21 @@ import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 // Mouse Pro: mapeador de teclas para toque na tela (sem root).
-// Cada tecla guarda em prefs "config", na chave "map_<codigoDaTecla>", um texto:
-//   modo|x|y|atrasoMs|duracaoMs|delayDepoisMs|passos
-// modo: "tap" (toque rápido), "hold" (segura enquanto a tecla estiver apertada), "macro" (sequência)
-// passos (só para macro): "x,y,esperaMs;x,y,esperaMs;..." cada passo toca em (x,y) e espera esperaMs
+// Cada tecla guarda em prefs "config", na chave "map_<codigo>", o texto:
+//   modo|x|y|atrasoMs|duracaoMs|delayMs|repetir(0/1)|intervaloMs
+// modo: "tap" (toque ao apertar), "hold" (segura enquanto a tecla estiver apertada),
+//       "macro" (toque ao apertar; com repetir=1 repete a cada intervaloMs enquanto segura)
 // Teclas sem mapeamento passam normalmente para o jogo.
+//
+// Todos os dedos ativos (teclas seguradas, toques, joystick) vão no MESMO gesto a cada passo,
+// por isso várias teclas funcionam ao mesmo tempo.
 public class MapeadorService extends AccessibilityService {
 
     static final String PREFIXO = "map_";
@@ -27,25 +35,47 @@ public class MapeadorService extends AccessibilityService {
     // Instância ativa do serviço (null quando o acesso está desligado)
     static MapeadorService ativo;
 
-    private MapeadorOverlay overlay;
+    private static final int DUR = 30;                 // duração de cada pedaço do traço (ms)
+    private static final int ID_TOQUE_INICIO = 1000000;
 
+    private MapeadorOverlay overlay;
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final HashMap<Integer, Long> ultimoDisparo = new HashMap<>();
     private final HashMap<Integer, Runnable> agendados = new HashMap<>();
-    private final HashMap<Integer, GestureDescription.StrokeDescription> segurando = new HashMap<>();
-    private final HashMap<Integer, float[]> pontoSegurado = new HashMap<>();
+    private final boolean[] joyTeclas = new boolean[4];          // W, A, S, D
+    private final LinkedHashMap<Integer, Dedo> dedos = new LinkedHashMap<>();
+    private int proximoIdToque = ID_TOQUE_INICIO;
+    private boolean emVoo = false;
+    private boolean tickAgendado = false;
+    private final Runnable tick = this::enviar;
+
+    // Um dedo na tela: começa em (px,py), vai até (x,y). Solto = último pedaço.
+    static class Dedo {
+        float x, y, px, py;
+        long duracao = 60;                              // só usado no primeiro pedaço de toque curto
+        GestureDescription.StrokeDescription ultimo;
+        boolean solto;
+
+        Dedo(float x, float y) {
+            this.x = x;
+            this.y = y;
+            this.px = x;
+            this.py = y;
+        }
+    }
 
     static class Config {
         String modo = "tap";
         float x, y;
         long atraso, duracao = 60, depois;
-        String passos = "";
+        boolean repetir;
+        long intervalo = 100;
 
         static Config ler(String s) {
             if (s == null) return null;
             String[] p = s.split("\\|", -1);
-            if (p.length < 7) return null;
+            if (p.length < 6) return null;
             try {
                 Config c = new Config();
                 c.modo = p[0];
@@ -54,11 +84,19 @@ public class MapeadorService extends AccessibilityService {
                 c.atraso = Math.max(0, Long.parseLong(p[3]));
                 c.duracao = Math.max(1, Long.parseLong(p[4]));
                 c.depois = Math.max(0, Long.parseLong(p[5]));
-                c.passos = p[6];
+                if (p.length >= 8) {
+                    c.repetir = p[6].equals("1");
+                    c.intervalo = Math.max(20, Long.parseLong(p[7]));
+                }
                 return c;
             } catch (NumberFormatException erro) {
                 return null;
             }
+        }
+
+        String texto() {
+            return modo + "|" + (int) x + "|" + (int) y + "|" + atraso + "|" + duracao + "|" + depois
+                    + "|" + (repetir ? "1" : "0") + "|" + intervalo;
         }
     }
 
@@ -83,105 +121,215 @@ public class MapeadorService extends AccessibilityService {
             }
             return true;
         }
+        if (joyTratar(e)) return true;
+
         int tecla = e.getKeyCode();
         Config c = Config.ler(prefs.getString(PREFIXO + tecla, null));
         if (c == null) return false; // não mapeada: o jogo recebe normalmente
 
-        boolean desce = e.getAction() == KeyEvent.ACTION_DOWN;
-        boolean sobe = e.getAction() == KeyEvent.ACTION_UP;
-
-        if (desce) {
-            if (e.getRepeatCount() > 0) return true; // ignora a repetição automática do teclado
-            long agora = SystemClock.uptimeMillis();
-            Long ultimo = ultimoDisparo.get(tecla);
-            if (ultimo != null && agora - ultimo < c.depois) return true; // delay entre apertos
-            ultimoDisparo.put(tecla, agora);
-
-            switch (c.modo) {
-                case "hold":
-                    agendar(tecla, c.atraso, () -> pressionar(tecla, c.x, c.y));
-                    break;
-                case "macro":
-                    agendar(tecla, c.atraso, () -> macro(c.passos, 0, c.duracao));
-                    break;
-                default:
-                    agendar(tecla, c.atraso, () -> tocar(c.x, c.y, c.duracao));
-                    break;
-            }
+        if (e.getAction() == KeyEvent.ACTION_DOWN) {
+            if (e.getRepeatCount() == 0) teclaBaixo(tecla, c);
             return true;
         }
-
-        if (sobe) {
-            cancelarAgendado(tecla);
-            if (c.modo.equals("hold")) soltar(tecla);
+        if (e.getAction() == KeyEvent.ACTION_UP) {
+            teclaCima(tecla, c);
             return true;
         }
         return true;
     }
 
-    private void agendar(int tecla, long atraso, Runnable acao) {
-        cancelarAgendado(tecla);
-        Runnable r = () -> {
-            agendados.remove(tecla);
-            acao.run();
-        };
-        agendados.put(tecla, r);
-        handler.postDelayed(r, atraso);
+    private void teclaBaixo(final int tecla, final Config c) {
+        long agora = SystemClock.uptimeMillis();
+        Long ultimo = ultimoDisparo.get(tecla);
+        if (ultimo != null && agora - ultimo < c.depois) return; // delay entre apertos
+        ultimoDisparo.put(tecla, agora);
+        cancelar(tecla);
+
+        Runnable inicio;
+        if (c.modo.equals("hold")) {
+            inicio = () -> segurar(tecla, c);
+        } else if (c.modo.equals("macro") && c.repetir) {
+            inicio = () -> repetir(tecla, c);
+        } else {
+            inicio = () -> toque(c.x, c.y, c.duracao);
+        }
+        agendados.put(tecla, inicio);
+        handler.postDelayed(inicio, c.atraso);
     }
 
-    private void cancelarAgendado(int tecla) {
+    private void teclaCima(int tecla, Config c) {
+        cancelar(tecla);
+        if (c.modo.equals("hold")) soltar(tecla);
+    }
+
+    private void cancelar(int tecla) {
         Runnable r = agendados.remove(tecla);
         if (r != null) handler.removeCallbacks(r);
     }
 
-    // Toque curto
-    private void tocar(float x, float y, long duracao) {
-        Path caminho = new Path();
-        caminho.moveTo(x, y);
-        despachar(new GestureDescription.StrokeDescription(caminho, 0, duracao));
+    // Tecla segurada: um dedo que só sai quando a tecla é solta
+    private void segurar(int tecla, Config c) {
+        agendados.remove(tecla);
+        Dedo d = new Dedo(c.x, c.y);
+        dedos.put(tecla, d);
+        agendarTick();
     }
 
-    // Começa a pressão do toque longo (hold)
-    private void pressionar(int tecla, float x, float y) {
-        Path caminho = new Path();
-        caminho.moveTo(x, y);
-        GestureDescription.StrokeDescription parte =
-                new GestureDescription.StrokeDescription(caminho, 0, 50, true);
-        segurando.put(tecla, parte);
-        pontoSegurado.put(tecla, new float[]{x, y});
-        despachar(parte);
-    }
-
-    // Solta o toque longo: continua o mesmo traço sem willContinue
     private void soltar(int tecla) {
-        GestureDescription.StrokeDescription anterior = segurando.remove(tecla);
-        float[] ponto = pontoSegurado.remove(tecla);
-        if (anterior == null || ponto == null) return;
-        Path fim = new Path();
-        fim.moveTo(ponto[0], ponto[1]);
-        despachar(anterior.continueStroke(fim, 0, 50, false));
-    }
-
-    // Macro: executa os passos um depois do outro
-    private void macro(String passos, int indice, long duracao) {
-        String[] lista = passos.split(";");
-        if (indice >= lista.length) return;
-        String[] p = lista[indice].split(",");
-        if (p.length != 3) return;
-        try {
-            float x = Float.parseFloat(p[0]);
-            float y = Float.parseFloat(p[1]);
-            long espera = Math.max(0, Long.parseLong(p[2]));
-            tocar(x, y, duracao);
-            handler.postDelayed(() -> macro(passos, indice + 1, duracao), espera);
-        } catch (NumberFormatException erro) {
-            // passo inválido: para a macro aqui
+        Dedo d = dedos.get(tecla);
+        if (d != null) {
+            d.solto = true;
+            agendarTick();
         }
     }
 
-    private void despachar(GestureDescription.StrokeDescription parte) {
-        dispatchGesture(new GestureDescription.Builder().addStroke(parte).build(), null, null);
+    // Macro com repetição: toca, e repete a cada intervalo enquanto a tecla estiver apertada
+    private void repetir(final int tecla, final Config c) {
+        toque(c.x, c.y, c.duracao);
+        Runnable proximo = () -> repetir(tecla, c);
+        agendados.put(tecla, proximo);
+        handler.postDelayed(proximo, c.intervalo);
     }
+
+    // Toque curto: um dedo que entra e sai
+    private void toque(float x, float y, long duracao) {
+        Dedo d = new Dedo(x, y);
+        d.solto = true;
+        d.duracao = duracao;
+        dedos.put(proximoIdToque++, d);
+        agendarTick();
+    }
+
+    // ---------- Joystick (W A S D) ----------
+
+    private boolean joyTratar(KeyEvent e) {
+        int idx;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_W: idx = 0; break;
+            case KeyEvent.KEYCODE_A: idx = 1; break;
+            case KeyEvent.KEYCODE_S: idx = 2; break;
+            case KeyEvent.KEYCODE_D: idx = 3; break;
+            default: return false;
+        }
+        float[] j = lerNums(prefs.getString("joy", null));
+        if (j == null) return false;
+
+        if (e.getAction() == KeyEvent.ACTION_DOWN) {
+            if (e.getRepeatCount() == 0) joyTeclas[idx] = true;
+        } else if (e.getAction() == KeyEvent.ACTION_UP) {
+            joyTeclas[idx] = false;
+        } else {
+            return true;
+        }
+        joyAtualizar(j[0], j[1], j[2]);
+        return true;
+    }
+
+    // Dedo do joystick: sai do centro e vai até a borda na direção das teclas; volta ao centro ao soltar
+    private void joyAtualizar(float cx, float cy, float raio) {
+        boolean algum = joyTeclas[0] || joyTeclas[1] || joyTeclas[2] || joyTeclas[3];
+        Dedo d = dedos.get(ID_JOY);
+        if (!algum) {
+            if (d != null) {
+                d.x = cx;
+                d.y = cy;
+                d.solto = true;
+                agendarTick();
+            }
+            return;
+        }
+        float dx = (joyTeclas[3] ? 1 : 0) - (joyTeclas[1] ? 1 : 0);
+        float dy = (joyTeclas[2] ? 1 : 0) - (joyTeclas[0] ? 1 : 0);
+        float tx = cx, ty = cy;
+        float len = (float) Math.sqrt(dx * dx + dy * dy);
+        if (len > 0) {
+            tx = cx + dx / len * raio * 0.8f;
+            ty = cy + dy / len * raio * 0.8f;
+        }
+        if (d == null) {
+            d = new Dedo(cx, cy);
+            dedos.put(ID_JOY, d);
+        }
+        d.x = tx;
+        d.y = ty;
+        d.solto = false;
+        agendarTick();
+    }
+
+    private static final int ID_JOY = -1;
+
+    private static float[] lerNums(String s) {
+        if (s == null) return null;
+        String[] p = s.split("\\|");
+        if (p.length != 3) return null;
+        try {
+            return new float[]{Float.parseFloat(p[0]), Float.parseFloat(p[1]), Float.parseFloat(p[2])};
+        } catch (NumberFormatException erro) {
+            return null;
+        }
+    }
+
+    // ---------- Envio dos gestos ----------
+
+    private void agendarTick() {
+        if (tickAgendado) return;
+        tickAgendado = true;
+        handler.post(tick);
+    }
+
+    // Monta um único gesto com todos os dedos e envia. Espera o gesto anterior terminar.
+    private void enviar() {
+        tickAgendado = false;
+        if (emVoo || dedos.isEmpty()) return;
+
+        GestureDescription.Builder b = new GestureDescription.Builder();
+        List<Integer> fim = new ArrayList<>();
+        for (Map.Entry<Integer, Dedo> e : dedos.entrySet()) {
+            Dedo d = e.getValue();
+            Path p = new Path();
+            p.moveTo(d.px, d.py);
+            float x = d.x, y = d.y;
+            if (x == d.px && y == d.py) x += 0.5f; // caminho não pode ser vazio
+            p.lineTo(x, y);
+            boolean continua = !d.solto;
+            long dur = (d.ultimo == null && d.solto) ? d.duracao : DUR;
+            GestureDescription.StrokeDescription parte = d.ultimo == null
+                    ? new GestureDescription.StrokeDescription(p, 0, dur, continua)
+                    : d.ultimo.continueStroke(p, 0, dur, continua);
+            b.addStroke(parte);
+            d.ultimo = parte;
+            d.px = x;
+            d.py = y;
+            if (d.solto) fim.add(e.getKey());
+        }
+        for (Integer k : fim) dedos.remove(k);
+
+        emVoo = true;
+        boolean ok = dispatchGesture(b.build(), new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription g) {
+                terminou();
+            }
+
+            @Override
+            public void onCancelled(GestureDescription g) {
+                terminou();
+            }
+        }, handler);
+        if (!ok) {
+            // o sistema recusou: recomeça os dedos que continuam do ponto atual
+            emVoo = false;
+            for (Dedo d : dedos.values()) d.ultimo = null;
+        }
+        if (!dedos.isEmpty()) agendarTick();
+    }
+
+    private void terminou() {
+        emVoo = false;
+        if (!dedos.isEmpty()) agendarTick();
+    }
+
+    // ---------- Overlay e ciclo de vida ----------
 
     // Abre a janela flutuante sobre o jogo
     public void abrirOverlay(String pacote) {
@@ -203,6 +351,7 @@ public class MapeadorService extends AccessibilityService {
     public boolean onUnbind(Intent intent) {
         ativo = null;
         fecharOverlay();
+        onInterrupt();
         return super.onUnbind(intent);
     }
 
@@ -215,7 +364,9 @@ public class MapeadorService extends AccessibilityService {
     public void onInterrupt() {
         handler.removeCallbacksAndMessages(null);
         agendados.clear();
-        segurando.clear();
-        pontoSegurado.clear();
+        dedos.clear();
+        emVoo = false;
+        tickAgendado = false;
+        for (int i = 0; i < joyTeclas.length; i++) joyTeclas[i] = false;
     }
 }
