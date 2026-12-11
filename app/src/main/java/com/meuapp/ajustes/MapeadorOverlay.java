@@ -9,6 +9,10 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -31,6 +35,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -111,6 +116,15 @@ public class MapeadorOverlay {
     private EditText campoColar;
     private LinearLayout caixaColar;
     private LinearLayout esconderTile;
+    private MouseSeta seta;
+    private Bitmap skin;                 // seta PNG importada (null = seta padrão)
+    private LinearLayout linhaCorSeta;
+    private WindowManager.LayoutParams setaPar;
+    private float setaX, setaY;
+    private Thread leitorMouse;
+    private Process processoMouse;
+    private volatile boolean lendoMouse = false;
+    private LinearLayout setaTile;
     private String capturandoJoy = null;                  // tecla de andar (joy_w/a/s/d) aguardando a próxima tecla
     private int teclaSel = NENHUM;      // bolinha de tecla aberta nas opções
     private int trocandoDe = NENHUM;    // tecla que está sendo trocada por outra
@@ -162,12 +176,28 @@ public class MapeadorOverlay {
         menuPar.y = dp(140);
         janelas.addView(menuRaiz, menuPar);
         aplicarVisual();
+
+        // Seta do mouse: janela própria que segue o mouse conectado (lido pelo Shizuku)
+        seta = new MouseSeta(servico);
+        setaPar = parametros(tamanhoSetaPx(), tamanhoSetaPx(), BASE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        setaPar.gravity = Gravity.TOP | Gravity.START;
+        setaX = telaLarg / 2f;
+        setaY = telaAlt / 2f;
+        setaPar.x = (int) setaX;
+        setaPar.y = (int) setaY;
+        janelas.addView(seta, setaPar);
+        seta.setVisibility(prefs.getBoolean("seta_mouse", true) ? View.VISIBLE : View.GONE);
+        recarregarSeta();
+        iniciarMouse();
     }
 
     void remover() {
         if (!mostrando) return;
         mostrando = false;
+        pararMouse();
         try {
+            if (seta != null) janelas.removeView(seta);
+            seta = null;
             if (camada != null) janelas.removeView(camada);
             if (menuRaiz != null) janelas.removeView(menuRaiz);
         } catch (IllegalArgumentException jaRemovida) {
@@ -191,6 +221,196 @@ public class MapeadorOverlay {
         int v = ocultos ? View.INVISIBLE : View.VISIBLE;
         camada.setVisibility(v);
         menuRaiz.setVisibility(v);
+        if (seta != null) seta.setVisibility(v);
+    }
+
+    // ---------- Seta do mouse ----------
+
+    // Lê os movimentos do mouse com "getevent" (Shizuku) e move a seta na tela
+    private void iniciarMouse() {
+        if (!prefs.getBoolean("seta_mouse", true) || leitorMouse != null || seta == null) return;
+        lendoMouse = true;
+        leitorMouse = new Thread(() -> {
+            try {
+                processoMouse = MainActivity.abrirProcesso("getevent -l");
+                java.io.BufferedReader r = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(processoMouse.getInputStream()));
+                int dx = 0, dy = 0;
+                String linha;
+                while (lendoMouse && (linha = r.readLine()) != null) {
+                    if (linha.contains("EV_REL")) {
+                        if (linha.contains("REL_X")) dx += valorHex(linha);
+                        else if (linha.contains("REL_Y")) dy += valorHex(linha);
+                    } else if (linha.contains("SYN_REPORT") && (dx != 0 || dy != 0)) {
+                        final int mx = dx, my = dy;
+                        dx = 0;
+                        dy = 0;
+                        tela.post(() -> moverSeta(mx, my));
+                    }
+                }
+            } catch (Exception erro) {
+                // sem Shizuku ou processo encerrado: a seta fica parada
+            }
+        }, "seta-mouse");
+        leitorMouse.setDaemon(true);
+        leitorMouse.start();
+    }
+
+    private void pararMouse() {
+        lendoMouse = false;
+        if (processoMouse != null) {
+            processoMouse.destroy();
+            processoMouse = null;
+        }
+        leitorMouse = null;
+        if (seta != null) seta.setVisibility(View.GONE);
+    }
+
+    private static int valorHex(String linha) {
+        String[] p = linha.trim().split("\\s+");
+        try {
+            return (int) Long.parseLong(p[p.length - 1], 16);
+        } catch (NumberFormatException erro) {
+            return 0;
+        }
+    }
+
+    private void moverSeta(int dx, int dy) {
+        if (!lendoMouse || seta == null || setaPar == null) return;
+        setaX = Math.max(0, Math.min(telaLarg - tamanhoSetaPx(), setaX + dx));
+        setaY = Math.max(0, Math.min(telaAlt - tamanhoSetaPx(), setaY + dy));
+        setaPar.x = (int) setaX;
+        setaPar.y = (int) setaY;
+        try {
+            janelas.updateViewLayout(seta, setaPar);
+        } catch (IllegalArgumentException jaRemovida) {
+            // a janela já foi removida
+        }
+    }
+
+    private String textoSeta() {
+        return prefs.getBoolean("seta_mouse", true)
+                ? "Ligada: segue o mouse conectado (precisa do Shizuku)" : "Desligada";
+    }
+
+    private void alternarSeta() {
+        boolean ligada = !prefs.getBoolean("seta_mouse", true);
+        prefs.edit().putBoolean("seta_mouse", ligada).apply();
+        if (ligada) {
+            if (seta != null) seta.setVisibility(View.VISIBLE);
+            iniciarMouse();
+        } else {
+            pararMouse();
+        }
+        if (setaTile != null) ((TextView) setaTile.getChildAt(1)).setText(textoSeta());
+    }
+
+    private int tamanhoSetaPx() {
+        return dp(prefs.getInt("seta_tam", 26));
+    }
+
+    private int corSeta() {
+        return prefs.getInt("seta_cor", 0xFFFFFFFF);
+    }
+
+    private void aplicarTamanhoSeta() {
+        if (seta == null || setaPar == null) return;
+        setaPar.width = setaPar.height = tamanhoSetaPx();
+        try {
+            janelas.updateViewLayout(seta, setaPar);
+        } catch (IllegalArgumentException jaRemovida) {
+            // a janela já foi removida
+        }
+        seta.invalidate();
+    }
+
+    // Carrega a skin PNG importada (se houver) e redesenha a seta
+    private void recarregarSeta() {
+        skin = null;
+        if (prefs.getBoolean("seta_skin_ativa", false)) {
+            skin = BitmapFactory.decodeFile(new File(servico.getFilesDir(), "seta_skin.png").getPath());
+        }
+        aplicarTamanhoSeta();
+    }
+
+    private void importarSeta() {
+        Intent i = new Intent(servico, ImportarSetaActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        servico.startActivity(i);
+        abrirCartao(false);   // fecha a central para mostrar o seletor de imagem
+    }
+
+    // Linha com bolinhas de cor (a escolhida fica com contorno vermelho)
+    private LinearLayout novaLinhaCores() {
+        linhaCorSeta = new LinearLayout(servico);
+        linhaCorSeta.setOrientation(LinearLayout.HORIZONTAL);
+        linhaCorSeta.setGravity(Gravity.CENTER_VERTICAL);
+        linhaCorSeta.setPadding(dp(12), dp(8), dp(12), dp(8));
+        linhaCorSeta.setBackground(fundoTile());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(4), 0, dp(4));
+        linhaCorSeta.setLayoutParams(lp);
+        montarLinhaCores();
+        return linhaCorSeta;
+    }
+
+    private void montarLinhaCores() {
+        linhaCorSeta.removeAllViews();
+        linhaCorSeta.addView(texto("Cor do ponteiro", 13, Color.WHITE, Typeface.BOLD),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        int[] cores = {0xFFFFFFFF, 0xFFFF1A1A, 0xFFFFD21A, 0xFF1AFF6A, 0xFF000000};
+        for (final int cor : cores) {
+            View bolinha = new View(servico);
+            GradientDrawable g = oval(cor);
+            boolean escolhida = corSeta() == cor;
+            g.setStroke(dp(escolhida ? 3 : 1), escolhida ? 0xFFFF1A1A : 0xFF5A5A6A);
+            bolinha.setBackground(g);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(24), dp(24));
+            lp.setMargins(dp(6), 0, 0, 0);
+            bolinha.setLayoutParams(lp);
+            bolinha.setOnClickListener(v -> {
+                prefs.edit().putInt("seta_cor", cor).apply();
+                montarLinhaCores();
+                if (seta != null) seta.invalidate();
+            });
+            linhaCorSeta.addView(bolinha);
+        }
+    }
+
+    // Seta desenhada (cor escolhida, contorno vermelho) ou a skin PNG importada
+    private class MouseSeta extends View {
+        private final Paint pincel = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path caminho = new Path();
+
+        MouseSeta(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (skin != null) {
+                canvas.drawBitmap(skin, null, new Rect(0, 0, getWidth(), getHeight()), pincel);
+                return;
+            }
+            float h = getHeight();
+            caminho.reset();
+            caminho.moveTo(0, 0);
+            caminho.lineTo(0, h * 0.82f);
+            caminho.lineTo(h * 0.22f, h * 0.64f);
+            caminho.lineTo(h * 0.42f, h * 0.98f);
+            caminho.lineTo(h * 0.60f, h * 0.90f);
+            caminho.lineTo(h * 0.40f, h * 0.56f);
+            caminho.lineTo(h * 0.74f, h * 0.56f);
+            caminho.close();
+            pincel.setStyle(Paint.Style.FILL);
+            pincel.setColor(corSeta());
+            canvas.drawPath(caminho, pincel);
+            float d = getResources().getDisplayMetrics().density;
+            pincel.setStyle(Paint.Style.STROKE);
+            pincel.setStrokeWidth(d * 1.5f);
+            pincel.setColor(0xFFFF1A1A);
+            canvas.drawPath(caminho, pincel);
+        }
     }
 
     // Arrastar a janela do menu; se não moveu, executa aoToque
@@ -371,6 +591,11 @@ public class MapeadorOverlay {
             setEdicao(false);
         }));
         paginaHud.addView(tile("Ver perfil", "Perfis 1, 2 e 3", () -> mostrarPagina(paginaPerfil)));
+        paginaHud.addView(tile("Limpar HUD", "Apaga teclas, joystick e vista deste perfil (volta ao padrão limpo)", () -> {
+            aplicarDados("");
+            redesenharBolhas();
+            toast("HUD limpo. Toque em Salvar para gravar no perfil.");
+        }));
 
         paginaTeclas = pagina("Adicionar tecla", paginaHud, c);
         paginaTeclas.addView(tile("Apertar no teclado", "Aperte a tecla física agora", this::capturarFisica));
@@ -448,7 +673,25 @@ public class MapeadorOverlay {
                 11, 0xFF8A8A99, Typeface.NORMAL));
         esconderTile = tile("Esconder ícone com tecla", subEsconder(), this::capturarTeclaEsconder);
         paginaAjustes.addView(esconderTile);
-        paginaAjustes.addView(tile("Salvar", "Confirma os ajustes e volta ao menu", () -> mostrarPagina(paginaPrincipal)));
+        paginaAjustes.addView(novaLinhaCores());
+        paginaAjustes.addView(linhaNum("Tamanho do ponteiro (dp)", 12, 80, 1, 0, numPref("seta_tam", 26),
+                m -> aplicarTamanhoSeta()));
+        paginaAjustes.addView(tile("Importar seta", "Escolha um PNG de skin (seta de mouse) para usar no lugar da padrão",
+                this::importarSeta));
+        paginaAjustes.addView(tile("Usar seta padrão", "Volta para a seta desenhada", () -> {
+            prefs.edit().putBoolean("seta_skin_ativa", false).apply();
+            recarregarSeta();
+            toast("Seta padrão em uso.");
+        }));
+        setaTile = tile("Seta do mouse", textoSeta(), this::alternarSeta);
+        paginaAjustes.addView(setaTile);
+        paginaAjustes.addView(linhaNum("Tamanho do contador de FPS", 10, 48, 1, 0, numPref("fps_tamanho", 14), null));
+        paginaAjustes.addView(texto("O tamanho do contador é aplicado ao tocar em Salvar (se ele estiver ligado).",
+                11, 0xFF8A8A99, Typeface.NORMAL));
+        paginaAjustes.addView(tile("Salvar", "Confirma os ajustes e volta ao menu", () -> {
+            if (FpsService.ligado) reiniciarFps();
+            mostrarPagina(paginaPrincipal);
+        }));
 
         return c;
     }
@@ -482,6 +725,7 @@ public class MapeadorOverlay {
         if (p == paginaPrincipal) atualizarTxtFps();
         if (p == paginaHud) setEdicao(true); // Editar HUD: já pode mover as bolinhas
         if (p == paginaPerfil) atualizarPerfis();
+        if (p == paginaAjustes) recarregarSeta();   // pega a skin importada, se acabou de importar
         if (p != paginaPerfil) fecharColar();
         atualizarMenu();
     }
@@ -1531,6 +1775,12 @@ public class MapeadorOverlay {
     }
 
     // ---------- FPS ----------
+
+    // Reinicia o contador para aplicar o novo tamanho
+    private void reiniciarFps() {
+        servico.stopService(new Intent(servico, FpsService.class));
+        servico.startForegroundService(new Intent(servico, FpsService.class));
+    }
 
     private void alternarFps() {
         if (FpsService.ligado) {
