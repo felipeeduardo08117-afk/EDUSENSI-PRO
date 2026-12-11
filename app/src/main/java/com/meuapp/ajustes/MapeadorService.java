@@ -31,17 +31,12 @@ public class MapeadorService extends AccessibilityService {
 
     static final String PREFIXO = "map_";
 
-    // Instância ativa do serviço (null quando o acesso está desligado)
     static MapeadorService ativo;
-
-    // Onde a janela do HUD começa na tela: as bolinhas são desenhadas nessa origem,
-    // então os toques somam esse deslocamento para cair exatamente em cima do desenho
     static float origemX = 0, origemY = 0;
 
-    private static final int DUR = 30;                 // pedaço do traço quando há dedo se mexendo ou toque curto (ms)
+    private static final int DUR = 30;
     private static final int ID_TOQUE_INICIO = 1000000;
 
-    // Botões do mouse ganham códigos próprios (não são teclas do Android), para caber no HUD e no gabarito
     static final int MOUSE_1 = 90001, MOUSE_5 = 90005;
     private static final String[] BOTOES_MOUSE = {"BTN_MOUSE", "BTN_RIGHT", "BTN_MIDDLE", "BTN_SIDE", "BTN_EXTRA"};
     private static final String[] NOMES_MOUSE = {"Mouse L", "Mouse R", "Mouse M", "Mouse 4", "Mouse 5"};
@@ -58,31 +53,27 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private MapeadorOverlay overlay;
-    private String pacoteAberto;   // jogo com o mapeador aberto (fecha junto com ele)
+    private String pacoteAberto;
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final HashMap<Integer, Long> ultimoDisparo = new HashMap<>();
     private final HashMap<Integer, Runnable> agendados = new HashMap<>();
-    private final boolean[] joyTeclas = new boolean[4];          // W, A, S, D
+    private final boolean[] joyTeclas = new boolean[4];
     private final LinkedHashMap<Integer, Dedo> dedos = new LinkedHashMap<>();
     private int proximoIdToque = ID_TOQUE_INICIO;
     private boolean tickAgendado = false;
     private final Runnable tick = this::pulsar;
 
-    // Um dedo na tela: começa em (px,py), vai até (x,y). Solto = último pedaço.
     static class Dedo {
         float x, y, px, py;
-        long duracao = 1000;                            // só usado no primeiro pedaço de toque curto
+        long duracao = 1000;
         GestureDescription.StrokeDescription ultimo;
         boolean solto;
-        long restanteMs;    // toque curto: tempo que ainda falta em ms (0 = sem limite, tecla segurada)
-        boolean esperando;  // joystick: primeiro pedaço parado no centro
-        boolean iniciado;   // tecla segurada: o dedo já foi apertado (fica apertado até soltar)
+        long restanteMs;
+        boolean esperando;
+        boolean iniciado;
         float alvoX, alvoY;
-
-        // último ponto que o sistema confirmou (onde o jogo sabe que o dedo está)
         float cfx, cfy;
-        // ponto do último traço enviado (confirmado só quando o gesto termina)
         float pendX, pendY;
 
         Dedo(float x, float y) {
@@ -103,7 +94,7 @@ public class MapeadorService extends AccessibilityService {
         long atraso, duracao = 1000, depois;
         boolean repetir;
         long intervalo = 100;
-        boolean aoSoltar;   // toque só quando a tecla é solta (não vale para Segurar)
+        boolean aoSoltar;
 
         static Config ler(String s) {
             if (s == null) return null;
@@ -155,12 +146,10 @@ public class MapeadorService extends AccessibilityService {
             }
             return true;
         }
-        // Tecla que suspende o Vista (escolhida em Ajustes)
         if (e.getKeyCode() == prefs.getInt("suspender_tecla", -1)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) alternarSuspensao();
             return true;
         }
-        // Tecla que esconde e mostra o HUD (escolhida em Ajustes)
         if (overlay != null && e.getKeyCode() == prefs.getInt("tecla_esconder", -1)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
                 overlay.alternarVisibilidade();
@@ -171,7 +160,7 @@ public class MapeadorService extends AccessibilityService {
 
         int tecla = e.getKeyCode();
         Config c = Config.ler(prefs.getString(PREFIXO + tecla, null));
-        if (c == null) return false; // não mapeada: o jogo recebe normalmente
+        if (c == null) return false;
 
         if (e.getAction() == KeyEvent.ACTION_DOWN) {
             if (e.getRepeatCount() == 0) teclaBaixo(tecla, c);
@@ -185,10 +174,10 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private void teclaBaixo(final int tecla, final Config c) {
-        if (c.aoSoltar && !c.modo.equals("hold")) return; // este toque só sai ao soltar a tecla
+        if (c.aoSoltar && !c.modo.equals("hold")) return;
         long agora = SystemClock.uptimeMillis();
         Long ultimo = ultimoDisparo.get(tecla);
-        if (ultimo != null && agora - ultimo < c.depois) return; // delay entre apertos
+        if (ultimo != null && agora - ultimo < c.depois) return;
         ultimoDisparo.put(tecla, agora);
         cancelar(tecla);
 
@@ -218,7 +207,6 @@ public class MapeadorService extends AccessibilityService {
         if (r != null) handler.removeCallbacks(r);
     }
 
-    // Tecla segurada: um dedo que só sai quando a tecla é solta
     private void segurar(int tecla, Config c) {
         agendados.remove(tecla);
         Dedo d = new Dedo(c.x, c.y);
@@ -234,7 +222,6 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    // Macro com repetição: toca, e repete a cada intervalo enquanto a tecla estiver apertada
     private void repetir(final int tecla, final Config c) {
         toque(c.x, c.y, c.duracao);
         Runnable proximo = () -> repetir(tecla, c);
@@ -242,7 +229,6 @@ public class MapeadorService extends AccessibilityService {
         handler.postDelayed(proximo, c.intervalo);
     }
 
-    // Toque curto: um dedo que entra e sai
     private void toque(float x, float y, long duracao) {
         Dedo d = new Dedo(x, y);
         d.restanteMs = Math.max(1, duracao);
@@ -250,10 +236,8 @@ public class MapeadorService extends AccessibilityService {
         agendarTick();
     }
 
-    // ---------- Joystick (W A S D) ----------
-
+    // ---------- Joystick ---------- (mesmo código de antes)
     private boolean joyTratar(KeyEvent e) {
-        // Teclas de andar podem ser trocadas em Joystick > Teclas de andar (padrão W A S D)
         int idx;
         int tecla = e.getKeyCode();
         if (tecla == prefs.getInt("joy_w", KeyEvent.KEYCODE_W)) idx = 0;
@@ -275,7 +259,6 @@ public class MapeadorService extends AccessibilityService {
         return true;
     }
 
-    // Dedo do joystick: sai do centro e vai até a borda na direção das teclas; volta ao centro ao soltar
     private void joyAtualizar(float cx, float cy, float raio) {
         boolean algum = joyTeclas[0] || joyTeclas[1] || joyTeclas[2] || joyTeclas[3];
         Dedo d = dedos.get(ID_JOY);
@@ -296,14 +279,13 @@ public class MapeadorService extends AccessibilityService {
             tx = cx + dx / len * raio * 0.8f;
             ty = cy + dy / len * raio * 0.8f;
         }
-        // Margem de segurança: o dedo nunca vai até a borda da tela (onde o Android pega o toque e cancela)
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         float margem = 48 * dm.density;
         tx = Math.max(margem, Math.min(dm.widthPixels - margem, tx));
         ty = Math.max(margem, Math.min(dm.heightPixels - margem, ty));
         if (d == null) {
             d = new Dedo(cx, cy);
-            d.esperando = true; // o primeiro pedaço fica parado no centro, para o jogo registrar o centro
+            d.esperando = true;
             dedos.put(ID_JOY, d);
         }
         if (d.esperando) {
@@ -318,7 +300,6 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private static final int ID_JOY = -1;
-
     private static float[] lerNums(String s) {
         if (s == null) return null;
         String[] p = s.split("\\|");
@@ -330,20 +311,17 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    // ---------- Envio dos gestos (VERSÃO OTIMIZADA - NENHUM CANCELAMENTO) ----------
-    // Cada pedaço leva TODOS os dedos (mesmo tamanho), para o multi-toque ficar sincronizado.
+    // ---------- Envio dos gestos (com RETRY para evitar cancelamento) ----------
     private static final int MAX_VOO = 2;
-    private int emVoo = 0;          // gestos enviados e ainda não terminados
-    private int epoca = 0;          // muda quando o sistema cancela um gesto (ignora callbacks antigos)
-    private int cancelamentos = 0;  // muitos cancelamentos seguidos: volta ao modo atual
+    private int emVoo = 0;
+    private int epoca = 0;
+    private int cancelamentos = 0;
 
     private boolean motorContinuo() {
         return cancelamentos < 3 && prefs.getInt("motor_continuo", 1) == 1;
     }
 
-    private int maxVoo() {
-        return 1;
-    }
+    private int maxVoo() { return 1; }
 
     private void agendarTick() {
         handler.removeCallbacks(tick);
@@ -368,22 +346,18 @@ public class MapeadorService extends AccessibilityService {
         if (precisa && motorContinuo() && !dedos.isEmpty()) adiarTick(DUR);
     }
 
-    // Monta e envia um gesto com os dedos que precisam de traço agora.
-    // Tecla segurada parada NÃO recebe pedaços: o dedo fica apertado (um toque que começa e
-    // só é soltado quando a tecla é solta), como um dedo de verdade. Toque curto e movimento usam DUR.
     private boolean enviarPasso() {
         if (dedos.isEmpty()) return false;
 
         GestureDescription.Builder b = new GestureDescription.Builder();
         List<Integer> fim = new ArrayList<>();
-        final HashMap<Integer, float[]> ate = new HashMap<>();   // ponto final de cada dedo neste gesto
+        final HashMap<Integer, float[]> ate = new HashMap<>();
         boolean algum = false;
 
         for (Map.Entry<Integer, Dedo> e : dedos.entrySet()) {
             Dedo d = e.getValue();
             boolean toque = d.restanteMs > 0;
 
-            // 1) primeiro contato de uma tecla segurada: aperta (sem soltar)
             if (!toque && !d.iniciado) {
                 if (d.solto) {
                     fim.add(e.getKey());
@@ -405,7 +379,6 @@ public class MapeadorService extends AccessibilityService {
                 continue;
             }
 
-            // 2) dedo já apertado (ou toque curto): calcula onde ele deve estar agora
             float x = d.x, y = d.y;
             if (d.esperando) {
                 x = d.px;
@@ -421,13 +394,11 @@ public class MapeadorService extends AccessibilityService {
                 if (d.restanteMs <= 0) d.solto = true;
             }
             boolean parado = x == d.px && y == d.py;
-            // tecla segurada parada e ainda apertada: não precisa de nada agora
             if (!toque && parado && !d.solto) continue;
 
             Path p = new Path();
             p.moveTo(d.px + origemX, d.py + origemY);
             if (parado) {
-                // toque curto parado: deslocamento de 0,01 px (invisível). Soltar parado: toque sem movimento.
                 if (toque) {
                     x += 0.01f;
                     p.lineTo(x + origemX, y + origemY);
@@ -435,12 +406,12 @@ public class MapeadorService extends AccessibilityService {
             } else {
                 p.lineTo(x + origemX, y + origemY);
             }
-            // pedaço de movimento ou toque: DUR; soltar parado: 1 ms
             long dur = (toque || !parado) ? DUR : 1;
             boolean continua = !d.solto;
             GestureDescription.StrokeDescription parte = d.ultimo == null
                     ? new GestureDescription.StrokeDescription(p, 0, dur, continua)
                     : d.ultimo.continueStroke(p, 0, dur, continua);
+
             b.addStroke(parte);
             d.ultimo = parte;
             ate.put(e.getKey(), new float[]{x, y});
@@ -455,7 +426,7 @@ public class MapeadorService extends AccessibilityService {
 
         final int ep = epoca;
         emVoo++;
-        boolean ok = dispatchGesture(b.build(), new GestureResultCallback() {
+        boolean enviado = dispatchGesture(b.build(), new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription gesto) {
                 emVoo--;
@@ -465,16 +436,16 @@ public class MapeadorService extends AccessibilityService {
 
             @Override
             public void onCancelled(GestureDescription gesto) {
-                // o sistema cancelou: cada dedo recomeça do último ponto que o jogo recebeu
                 emVoo--;
                 if (ep == epoca) falhou();
                 terminou();
             }
         }, handler);
-        if (!ok) {
-            // o sistema recusou o gesto: recomeça os dedos do último ponto confirmado
+
+        if (!enviado) {
             emVoo--;
             if (ep == epoca) falhou();
+            return true; // tenta novamente no próximo tick
         }
         return temPendencia();
     }
@@ -505,20 +476,17 @@ public class MapeadorService extends AccessibilityService {
     private void recomecar() {
         for (Dedo d : dedos.values()) {
             d.ultimo = null;
-            d.iniciado = false;   // o dedo levantou: uma tecla segurada aperta de novo do último ponto
+            d.iniciado = false;
             d.px = d.cfx;
             d.py = d.cfy;
         }
     }
 
     private void terminou() {
-        // no modo atual, o próximo pedaço sai quando este termina; no contínuo, o tick já cuida disso
         if (!motorContinuo() && !dedos.isEmpty()) agendarTick();
     }
 
-    // ---------- Overlay e ciclo de vida ----------
-
-    // Abre a janela flutuante sobre o jogo
+    // ---------- Overlay e ciclo de vida (igual ao anterior) ----------
     public void abrirOverlay(String pacote) {
         pacoteAberto = pacote;
         handler.post(() -> {
@@ -529,7 +497,7 @@ public class MapeadorService extends AccessibilityService {
     }
 
     public void fecharOverlay() {
-        soltarVista();          // não deixa o dedo da vista preso na tela
+        soltarVista();
         modoCamera = false;
         if (overlay != null) {
             overlay.remover();
@@ -537,11 +505,11 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    // ---------- Vista: o mouse gira a câmera a partir do ponto da vista ----------
+    // Vista (igual)
     private static final int ID_VISTA_BASE = 3000000;
     private int idVista = ID_VISTA_BASE;
     private boolean vistaEmCurso = false;
-    private boolean modoCamera = false;   // suspenso: seta presa no Vista e o mouse gira a câmera
+    private boolean modoCamera = false;
     private float vistaOx, vistaOy, vistaX, vistaY;
 
     private void iniciarVista(String v) {
@@ -550,14 +518,12 @@ public class MapeadorService extends AccessibilityService {
         try {
             vistaOx = Float.parseFloat(p[0]);
             vistaOy = Float.parseFloat(p[1]);
-        } catch (NumberFormatException erro) {
-            return;
-        }
+        } catch (Exception e) { return; }
         vistaX = vistaOx;
         vistaY = vistaOy;
         idVista++;
         Dedo d = new Dedo(vistaOx, vistaOy);
-        d.esperando = true;   // primeiro pedaço parado no ponto da vista
+        d.esperando = true;
         d.alvoX = vistaOx;
         d.alvoY = vistaOy;
         dedos.put(idVista, d);
@@ -574,7 +540,6 @@ public class MapeadorService extends AccessibilityService {
         vistaEmCurso = false;
     }
 
-    // Chamado pelo leitor do mouse (na thread principal) com o deslocamento em contagens do mouse
     void mouseMovido(int dx, int dy) {
         if (!modoCamera) return;
         String v = prefs.getString("vista", null);
@@ -585,10 +550,8 @@ public class MapeadorService extends AccessibilityService {
         float ky = prefs.getInt("vista_sensy", 100) / 100f;
         float nx = vistaX + dx * kx;
         float ny = vistaY + dy * ky;
-        // raio maior: o dedo da vista troca de ponto com menos frequência (cada troca levanta e recoloca o dedo)
         float raio = 110 * getResources().getDisplayMetrics().density;
         if (Math.hypot(nx - vistaOx, ny - vistaOy) > raio) {
-            // chegou na borda: levanta o dedo e recoloca no ponto da vista
             soltarVista();
             iniciarVista(v);
             return;
@@ -608,14 +571,12 @@ public class MapeadorService extends AccessibilityService {
         agendarTick();
     }
 
-    // Suspender liga o modo câmera (seta presa no Vista); de novo, volta ao cursor livre
     void alternarSuspensao() {
         modoCamera = !modoCamera;
         if (!modoCamera) soltarVista();
         if (overlay != null) overlay.modoCamera(modoCamera);
     }
 
-    // Botão do mouse (chamado na thread principal): suspender tem prioridade; senão, age como uma tecla mapeada
     void mouseBotao(String nome, boolean baixo) {
         if (nome.isEmpty()) return;
         if (nome.equals(prefs.getString("suspender_mouse", ""))) {
@@ -625,7 +586,7 @@ public class MapeadorService extends AccessibilityService {
         int codigo = codigoDoBotao(nome);
         if (codigo < 0) return;
         Config c = Config.ler(prefs.getString(PREFIXO + codigo, null));
-        if (c == null) return; // botão não mapeado
+        if (c == null) return;
         if (baixo) teclaBaixo(codigo, c);
         else teclaCima(codigo, c);
     }
@@ -640,14 +601,11 @@ public class MapeadorService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent evento) {
-        // Quando o jogo fecha (outra tela vai para o primeiro plano), o mapeador fecha junto.
-        // Vale para qualquer jogo: compara o pacote da janela com o do jogo aberto.
         if (overlay == null || evento.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence janela = evento.getPackageName();
         if (janela == null) return;
         String pkg = janela.toString();
         if (pkg.equals(pacoteAberto) || pkg.equals(getPackageName())) return;
-        // teclado e barra do sistema não fecham o mapeador
         if (pkg.contains("systemui") || pkg.contains("inputmethod") || pkg.contains("keyboard")) return;
         fecharOverlay();
     }
