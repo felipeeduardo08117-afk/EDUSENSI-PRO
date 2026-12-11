@@ -34,6 +34,10 @@ public class MapeadorService extends AccessibilityService {
     // Instância ativa do serviço (null quando o acesso está desligado)
     static MapeadorService ativo;
 
+    // Onde a janela do HUD começa na tela: as bolinhas são desenhadas nessa origem,
+    // então os toques somam esse deslocamento para cair exatamente em cima do desenho
+    static float origemX = 0, origemY = 0;
+
     private static final int DUR = 30;                 // pedaço do traço quando há dedo se mexendo ou toque curto (ms)
     private static final int PEDACO_PARADO = 100;      // pedaço quando só há tecla segurada parada (menos cortes)
     private static final int ID_TOQUE_INICIO = 1000000;
@@ -341,8 +345,9 @@ public class MapeadorService extends AccessibilityService {
         return cancelamentos < 3 && prefs.getInt("motor_continuo", 1) == 1;
     }
 
+    // Só um gesto em voo por vez. Com dois, um toque novo (outra tecla) cancelava o gesto do analógico.
     private int maxVoo() {
-        return motorContinuo() ? MAX_VOO : 1;
+        return 1;
     }
 
     // Pede um pedaço já (ex.: toque novo, tecla solta)
@@ -392,7 +397,7 @@ public class MapeadorService extends AccessibilityService {
                     continue;
                 }
                 Path p = new Path();
-                p.moveTo(d.px, d.py);
+                p.moveTo(d.px + origemX, d.py + origemY);
                 GestureDescription.StrokeDescription aperta = new GestureDescription.StrokeDescription(p, 0, 1, true);
                 b.addStroke(aperta);
                 d.ultimo = aperta;
@@ -427,15 +432,15 @@ public class MapeadorService extends AccessibilityService {
             if (!toque && parado && !d.solto) continue;
 
             Path p = new Path();
-            p.moveTo(d.px, d.py);
+            p.moveTo(d.px + origemX, d.py + origemY);
             if (parado) {
                 // toque curto parado: deslocamento de 0,01 px (invisível). Soltar parado: toque sem movimento.
                 if (toque) {
                     x += 0.01f;
-                    p.lineTo(x, y);
+                    p.lineTo(x + origemX, y + origemY);
                 }
             } else {
-                p.lineTo(x, y);
+                p.lineTo(x + origemX, y + origemY);
             }
             // pedaço de movimento ou toque: DUR; soltar parado: 1 ms
             long dur = (toque || !parado) ? DUR : 1;
@@ -589,7 +594,8 @@ public class MapeadorService extends AccessibilityService {
         float ky = prefs.getInt("vista_sensy", 100) / 100f;
         float nx = vistaX + dx * kx;
         float ny = vistaY + dy * ky;
-        float raio = 60 * getResources().getDisplayMetrics().density;
+        // raio maior: o dedo da vista troca de ponto com menos frequência (cada troca levanta e recoloca o dedo)
+        float raio = 110 * getResources().getDisplayMetrics().density;
         if (Math.hypot(nx - vistaOx, ny - vistaOy) > raio) {
             // chegou na borda: levanta o dedo e recoloca no ponto da vista
             soltarVista();
