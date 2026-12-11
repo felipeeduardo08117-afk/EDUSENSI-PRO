@@ -34,8 +34,25 @@ public class MapeadorService extends AccessibilityService {
     // Instância ativa do serviço (null quando o acesso está desligado)
     static MapeadorService ativo;
 
-    private static final int DUR = 30;                 // duração de cada pedaço do traço (ms)
+    private static final int DUR = 30;                 // pedaço do traço quando há dedo se mexendo ou toque curto (ms)
+    private static final int PEDACO_PARADO = 100;      // pedaço quando só há tecla segurada parada (menos cortes)
     private static final int ID_TOQUE_INICIO = 1000000;
+
+    // Botões do mouse ganham códigos próprios (não são teclas do Android), para caber no HUD e no gabarito
+    static final int MOUSE_1 = 90001, MOUSE_5 = 90005;
+    private static final String[] BOTOES_MOUSE = {"BTN_MOUSE", "BTN_RIGHT", "BTN_MIDDLE", "BTN_SIDE", "BTN_EXTRA"};
+    private static final String[] NOMES_MOUSE = {"Mouse L", "Mouse R", "Mouse M", "Mouse 4", "Mouse 5"};
+
+    static int codigoDoBotao(String nome) {
+        for (int i = 0; i < BOTOES_MOUSE.length; i++) {
+            if (BOTOES_MOUSE[i].equals(nome)) return MOUSE_1 + i;
+        }
+        return -1;
+    }
+
+    static String nomeDoBotao(int codigo) {
+        return codigo >= MOUSE_1 && codigo <= MOUSE_5 ? NOMES_MOUSE[codigo - MOUSE_1] : "";
+    }
 
     private MapeadorOverlay overlay;
     private String pacoteAberto;   // jogo com o mapeador aberto (fecha junto com ele)
@@ -57,7 +74,7 @@ public class MapeadorService extends AccessibilityService {
         long duracao = 1000;                            // só usado no primeiro pedaço de toque curto
         GestureDescription.StrokeDescription ultimo;
         boolean solto;
-        int segRestantes;   // toque curto: quantos pedaços de DUR faltam (0 = sem limite)
+        long restanteMs;    // toque curto: tempo que ainda falta em ms (0 = sem limite, tecla segurada)
         boolean esperando;  // joystick: primeiro pedaço parado no centro
         float alvoX, alvoY;
 
@@ -226,7 +243,7 @@ public class MapeadorService extends AccessibilityService {
     // Toque curto: um dedo que entra e sai
     private void toque(float x, float y, long duracao) {
         Dedo d = new Dedo(x, y);
-        d.segRestantes = Math.max(1, Math.round(duracao / (float) DUR));
+        d.restanteMs = Math.max(1, duracao);
         dedos.put(proximoIdToque++, d);
         agendarTick();
     }
@@ -324,11 +341,19 @@ public class MapeadorService extends AccessibilityService {
         tickAgendado = false;
         if (emVoo || dedos.isEmpty()) return;
 
+        // Todos os dedos do gesto têm o mesmo tamanho de pedaço. Se só há teclas seguradas paradas,
+        // o pedaço é maior (menos cortes); se algum dedo se mexe ou é toque curto, usa DUR.
+        boolean mexe = false, temTap = false;
+        for (Dedo d : dedos.values()) {
+            if (d.restanteMs > 0) temTap = true;
+            if (d.esperando || d.x != d.px || d.y != d.py) mexe = true;
+        }
+        final long pedaco = (mexe || temTap) ? DUR : PEDACO_PARADO;
+
         GestureDescription.Builder b = new GestureDescription.Builder();
         List<Integer> fim = new ArrayList<>();
         for (Map.Entry<Integer, Dedo> e : dedos.entrySet()) {
             Dedo d = e.getValue();
-            // Todo pedaço dura DUR: assim todos os dedos do gesto ficam sincronizados
             float x = d.x, y = d.y;
             if (d.esperando) {
                 x = d.px;
@@ -339,9 +364,9 @@ public class MapeadorService extends AccessibilityService {
                     d.y = d.alvoY;
                 }
             }
-            if (d.segRestantes > 0) {
-                d.segRestantes--;
-                if (d.segRestantes == 0) d.solto = true;
+            if (d.restanteMs > 0) {
+                d.restanteMs -= pedaco;
+                if (d.restanteMs <= 0) d.solto = true;
             }
             Path p = new Path();
             p.moveTo(d.px, d.py);
@@ -350,8 +375,8 @@ public class MapeadorService extends AccessibilityService {
             p.lineTo(x, y);
             boolean continua = !d.solto;
             GestureDescription.StrokeDescription parte = d.ultimo == null
-                    ? new GestureDescription.StrokeDescription(p, 0, DUR, continua)
-                    : d.ultimo.continueStroke(p, 0, DUR, continua);
+                    ? new GestureDescription.StrokeDescription(p, 0, pedaco, continua)
+                    : d.ultimo.continueStroke(p, 0, pedaco, continua);
             b.addStroke(parte);
             d.ultimo = parte;
             d.pendX = x;
@@ -508,9 +533,19 @@ public class MapeadorService extends AccessibilityService {
         if (overlay != null) overlay.modoCamera(modoCamera);
     }
 
-    // Botão ou rolagem do mouse escolhido para suspender (chamado na thread principal)
-    void botaoMouse(String nome) {
-        if (!nome.isEmpty() && nome.equals(prefs.getString("suspender_mouse", ""))) alternarSuspensao();
+    // Botão do mouse (chamado na thread principal): suspender tem prioridade; senão, age como uma tecla mapeada
+    void mouseBotao(String nome, boolean baixo) {
+        if (nome.isEmpty()) return;
+        if (nome.equals(prefs.getString("suspender_mouse", ""))) {
+            if (baixo) alternarSuspensao();
+            return;
+        }
+        int codigo = codigoDoBotao(nome);
+        if (codigo < 0) return;
+        Config c = Config.ler(prefs.getString(PREFIXO + codigo, null));
+        if (c == null) return; // botão não mapeado
+        if (baixo) teclaBaixo(codigo, c);
+        else teclaCima(codigo, c);
     }
 
     @Override
