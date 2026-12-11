@@ -766,6 +766,12 @@ public class MapeadorOverlay {
         paginaAjustes.addView(esconderTile);
         suspenderTile = tile("Tecla para suspender", subSuspender(), this::capturarSuspensao);
         paginaAjustes.addView(suspenderTile);
+        paginaAjustes.addView(tile("Motor de gestos", prefs.getInt("motor_continuo", 1) == 1
+                ? "Contínuo (novo). Toque para usar o atual." : "Atual. Toque para usar o contínuo (novo).", () -> {
+            prefs.edit().putInt("motor_continuo", prefs.getInt("motor_continuo", 1) == 1 ? 0 : 1).apply();
+            toast("Motor: " + (prefs.getInt("motor_continuo", 1) == 1 ? "contínuo" : "atual") + ". Teste nos botões.");
+            reabrir(paginaAjustes);
+        }));
         paginaAjustes.addView(texto("Suspenso: o mouse gira a câmera a partir do Vista.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
         paginaAjustes.addView(linhaNum("Sensibilidade X (%)", 10, 400, 5, 0, numPref("vista_sensx", 100), null));
