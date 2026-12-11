@@ -56,6 +56,9 @@ public class MapeadorService extends AccessibilityService {
         long duracao = 60;                              // só usado no primeiro pedaço de toque curto
         GestureDescription.StrokeDescription ultimo;
         boolean solto;
+        int segRestantes;   // toque curto: quantos pedaços de DUR faltam (0 = sem limite)
+        boolean esperando;  // joystick: primeiro pedaço parado no centro
+        float alvoX, alvoY;
 
         Dedo(float x, float y) {
             this.x = x;
@@ -194,8 +197,7 @@ public class MapeadorService extends AccessibilityService {
     // Toque curto: um dedo que entra e sai
     private void toque(float x, float y, long duracao) {
         Dedo d = new Dedo(x, y);
-        d.solto = true;
-        d.duracao = duracao;
+        d.segRestantes = Math.max(1, Math.round(duracao / (float) DUR));
         dedos.put(proximoIdToque++, d);
         agendarTick();
     }
@@ -248,10 +250,16 @@ public class MapeadorService extends AccessibilityService {
         }
         if (d == null) {
             d = new Dedo(cx, cy);
+            d.esperando = true; // o primeiro pedaço fica parado no centro, para o jogo registrar o centro
             dedos.put(ID_JOY, d);
         }
-        d.x = tx;
-        d.y = ty;
+        if (d.esperando) {
+            d.alvoX = tx;
+            d.alvoY = ty;
+        } else {
+            d.x = tx;
+            d.y = ty;
+        }
         d.solto = false;
         agendarTick();
     }
@@ -286,16 +294,29 @@ public class MapeadorService extends AccessibilityService {
         List<Integer> fim = new ArrayList<>();
         for (Map.Entry<Integer, Dedo> e : dedos.entrySet()) {
             Dedo d = e.getValue();
+            // Todo pedaço dura DUR: assim todos os dedos do gesto ficam sincronizados
+            float x = d.x, y = d.y;
+            if (d.esperando) {
+                x = d.px;
+                y = d.py;
+                d.esperando = false;
+                if (!d.solto) {
+                    d.x = d.alvoX;
+                    d.y = d.alvoY;
+                }
+            }
+            if (d.segRestantes > 0) {
+                d.segRestantes--;
+                if (d.segRestantes == 0) d.solto = true;
+            }
             Path p = new Path();
             p.moveTo(d.px, d.py);
-            float x = d.x, y = d.y;
             if (x == d.px && y == d.py) x += 0.5f; // caminho não pode ser vazio
             p.lineTo(x, y);
             boolean continua = !d.solto;
-            long dur = (d.ultimo == null && d.solto) ? d.duracao : DUR;
             GestureDescription.StrokeDescription parte = d.ultimo == null
-                    ? new GestureDescription.StrokeDescription(p, 0, dur, continua)
-                    : d.ultimo.continueStroke(p, 0, dur, continua);
+                    ? new GestureDescription.StrokeDescription(p, 0, DUR, continua)
+                    : d.ultimo.continueStroke(p, 0, DUR, continua);
             b.addStroke(parte);
             d.ultimo = parte;
             d.px = x;
@@ -323,14 +344,6 @@ public class MapeadorService extends AccessibilityService {
             // o sistema recusou: recomeça os dedos do ponto atual
             recomecar();
             emVoo = false;
-        } else {
-            // vigia: se o callback nunca chegar, libera o envio para as teclas não travarem
-            handler.postDelayed(() -> {
-                if (emVoo && g == geracao) {
-                    recomecar();
-                    terminou(g);
-                }
-            }, 300);
         }
         if (!dedos.isEmpty()) agendarTick();
     }
