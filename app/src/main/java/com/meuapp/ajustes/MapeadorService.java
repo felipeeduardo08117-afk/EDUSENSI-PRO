@@ -127,6 +127,11 @@ public class MapeadorService extends AccessibilityService {
             }
             return true;
         }
+        // Tecla que suspende o Vista (escolhida em Ajustes)
+        if (e.getKeyCode() == prefs.getInt("suspender_tecla", -1)) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) alternarSuspensao();
+            return true;
+        }
         // Tecla que esconde e mostra o HUD (escolhida em Ajustes)
         if (overlay != null && e.getKeyCode() == prefs.getInt("tecla_esconder", -1)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
@@ -393,10 +398,94 @@ public class MapeadorService extends AccessibilityService {
     }
 
     public void fecharOverlay() {
+        soltarVista();          // não deixa o dedo da vista preso na tela
+        modoCamera = false;
         if (overlay != null) {
             overlay.remover();
             overlay = null;
         }
+    }
+
+    // ---------- Vista: o mouse gira a câmera a partir do ponto da vista ----------
+    private static final int ID_VISTA_BASE = 3000000;
+    private int idVista = ID_VISTA_BASE;
+    private boolean vistaEmCurso = false;
+    private boolean modoCamera = false;   // suspenso: seta presa no Vista e o mouse gira a câmera
+    private float vistaOx, vistaOy, vistaX, vistaY;
+
+    private void iniciarVista(String v) {
+        String[] p = v.split("\\|");
+        if (p.length < 2) return;
+        try {
+            vistaOx = Float.parseFloat(p[0]);
+            vistaOy = Float.parseFloat(p[1]);
+        } catch (NumberFormatException erro) {
+            return;
+        }
+        vistaX = vistaOx;
+        vistaY = vistaOy;
+        idVista++;
+        Dedo d = new Dedo(vistaOx, vistaOy);
+        d.esperando = true;   // primeiro pedaço parado no ponto da vista
+        d.alvoX = vistaOx;
+        d.alvoY = vistaOy;
+        dedos.put(idVista, d);
+        vistaEmCurso = true;
+        agendarTick();
+    }
+
+    private void soltarVista() {
+        Dedo d = dedos.get(idVista);
+        if (d != null) {
+            d.solto = true;
+            agendarTick();
+        }
+        vistaEmCurso = false;
+    }
+
+    // Chamado pelo leitor do mouse (na thread principal) com o deslocamento em contagens do mouse
+    void mouseMovido(int dx, int dy) {
+        if (!modoCamera) return;
+        String v = prefs.getString("vista", null);
+        if (v == null) return;
+        if (!vistaEmCurso) iniciarVista(v);
+        if (!vistaEmCurso) return;
+        float kx = prefs.getInt("vista_sensx", 100) / 100f;
+        float ky = prefs.getInt("vista_sensy", 100) / 100f;
+        float nx = vistaX + dx * kx;
+        float ny = vistaY + dy * ky;
+        float raio = 60 * getResources().getDisplayMetrics().density;
+        if (Math.hypot(nx - vistaOx, ny - vistaOy) > raio) {
+            // chegou na borda: levanta o dedo e recoloca no ponto da vista
+            soltarVista();
+            iniciarVista(v);
+            return;
+        }
+        vistaX = nx;
+        vistaY = ny;
+        Dedo d = dedos.get(idVista);
+        if (d == null) return;
+        if (d.esperando) {
+            d.alvoX = vistaX;
+            d.alvoY = vistaY;
+        } else {
+            d.x = vistaX;
+            d.y = vistaY;
+        }
+        d.solto = false;
+        agendarTick();
+    }
+
+    // Suspender liga o modo câmera (seta presa no Vista); de novo, volta ao cursor livre
+    void alternarSuspensao() {
+        modoCamera = !modoCamera;
+        if (!modoCamera) soltarVista();
+        if (overlay != null) overlay.modoCamera(modoCamera);
+    }
+
+    // Botão ou rolagem do mouse escolhido para suspender (chamado na thread principal)
+    void botaoMouse(String nome) {
+        if (!nome.isEmpty() && nome.equals(prefs.getString("suspender_mouse", ""))) alternarSuspensao();
     }
 
     @Override
