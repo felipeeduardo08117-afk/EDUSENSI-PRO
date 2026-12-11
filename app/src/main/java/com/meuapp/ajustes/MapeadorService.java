@@ -43,6 +43,7 @@ public class MapeadorService extends AccessibilityService {
     private final HashMap<Integer, Long> ultimoDisparo = new HashMap<>();
     private final HashMap<Integer, Runnable> agendados = new HashMap<>();
     private final boolean[] joyTeclas = new boolean[4];          // W, A, S, D
+    private final Runnable[] soltarJoy = new Runnable[4];        // soltura adiada de cada tecla do joystick
     private final LinkedHashMap<Integer, Dedo> dedos = new LinkedHashMap<>();
     private int proximoIdToque = ID_TOQUE_INICIO;
     private boolean emVoo = false;
@@ -217,13 +218,24 @@ public class MapeadorService extends AccessibilityService {
         if (j == null) return false;
 
         if (e.getAction() == KeyEvent.ACTION_DOWN) {
+            // aperto de novo: cancela a soltura pendente e segue segurando
+            if (soltarJoy[idx] != null) {
+                handler.removeCallbacks(soltarJoy[idx]);
+                soltarJoy[idx] = null;
+            }
             if (e.getRepeatCount() == 0) joyTeclas[idx] = true;
+            joyAtualizar(j[0], j[1], j[2]);
         } else if (e.getAction() == KeyEvent.ACTION_UP) {
-            joyTeclas[idx] = false;
-        } else {
-            return true;
+            // soltura adiada: um "soltar" seguido de novo aperto em 80 ms não derruba o analógico
+            final int i = idx;
+            if (soltarJoy[i] != null) handler.removeCallbacks(soltarJoy[i]);
+            soltarJoy[i] = () -> {
+                soltarJoy[i] = null;
+                joyTeclas[i] = false;
+                joyAtualizar(j[0], j[1], j[2]);
+            };
+            handler.postDelayed(soltarJoy[i], 80);
         }
-        joyAtualizar(j[0], j[1], j[2]);
         return true;
     }
 
@@ -248,6 +260,11 @@ public class MapeadorService extends AccessibilityService {
             tx = cx + dx / len * raio * 0.8f;
             ty = cy + dy / len * raio * 0.8f;
         }
+        // Margem de segurança: o dedo nunca vai até a borda da tela (onde o Android pega o toque e cancela)
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        float margem = 48 * dm.density;
+        tx = Math.max(margem, Math.min(dm.widthPixels - margem, tx));
+        ty = Math.max(margem, Math.min(dm.heightPixels - margem, ty));
         if (d == null) {
             d = new Dedo(cx, cy);
             d.esperando = true; // o primeiro pedaço fica parado no centro, para o jogo registrar o centro
