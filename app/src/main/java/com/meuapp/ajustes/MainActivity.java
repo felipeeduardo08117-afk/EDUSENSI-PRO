@@ -943,6 +943,7 @@ public class MainActivity extends Activity {
                         s.add(pacotes.get(n));
                         prefs.edit().putStringSet("jogos", s).apply();
                         mostrarJogos();
+                        if (!naConfig) mostrarInicio(); // atualiza a grade da tela inicial na hora
                     })
                     .show());
         });
