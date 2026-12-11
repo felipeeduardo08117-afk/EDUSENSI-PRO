@@ -125,6 +125,9 @@ public class MapeadorOverlay {
     private Process processoMouse;
     private volatile boolean lendoMouse = false;
     private LinearLayout setaTile;
+    private volatile boolean capturandoSuspensao = false;   // próxima tecla/botão vira a tecla de suspender
+    private LinearLayout suspenderTile, setaModoTile;
+    private boolean modoCamera = false;   // espelha o modo do serviço: seta presa no Vista
     private String capturandoJoy = null;                  // tecla de andar (joy_w/a/s/d) aguardando a próxima tecla
     private int teclaSel = NENHUM;      // bolinha de tecla aberta nas opções
     private int trocandoDe = NENHUM;    // tecla que está sendo trocada por outra
@@ -186,7 +189,8 @@ public class MapeadorOverlay {
         setaPar.x = (int) setaX;
         setaPar.y = (int) setaY;
         janelas.addView(seta, setaPar);
-        seta.setVisibility(prefs.getBoolean("seta_mouse", true) ? View.VISIBLE : View.GONE);
+        seta.setVisibility(setaVisivel() ? View.VISIBLE : View.GONE);
+        modoCamera = false;
         recarregarSeta();
         iniciarMouse();
     }
@@ -241,11 +245,24 @@ public class MapeadorOverlay {
                     if (linha.contains("EV_REL")) {
                         if (linha.contains("REL_X")) dx += valorHex(linha);
                         else if (linha.contains("REL_Y")) dy += valorHex(linha);
+                        else if (linha.contains("REL_WHEEL") || linha.contains("REL_HWHEEL")) {
+                            if (valorHex(linha) != 0) {
+                                final String n = linha.contains("REL_HWHEEL") ? "REL_HWHEEL" : "REL_WHEEL";
+                                tela.post(() -> botaoMouseRecebido(n));
+                            }
+                        }
+                    } else if (linha.contains("EV_KEY") && linha.contains("BTN_") && linha.trim().endsWith("DOWN")) {
+                        // só botões do mouse (teclas do teclado chegam pelo onKeyEvent do serviço)
+                        final String n = nomeBotao(linha);
+                        if (!n.isEmpty()) tela.post(() -> botaoMouseRecebido(n));
                     } else if (linha.contains("SYN_REPORT") && (dx != 0 || dy != 0)) {
                         final int mx = dx, my = dy;
                         dx = 0;
                         dy = 0;
-                        tela.post(() -> moverSeta(mx, my));
+                        tela.post(() -> {
+                            moverSeta(mx, my);
+                            if (servico != null) servico.mouseMovido(mx, my);
+                        });
                     }
                 }
             } catch (Exception erro) {
@@ -254,6 +271,45 @@ public class MapeadorOverlay {
         }, "seta-mouse");
         leitorMouse.setDaemon(true);
         leitorMouse.start();
+    }
+
+    // Nome do botão numa linha do getevent, ex.: "/dev/input/event9: EV_KEY BTN_MOUSE DOWN" -> "BTN_MOUSE"
+    private static String nomeBotao(String linha) {
+        String[] p = linha.trim().split("\\s+");
+        for (int i = 0; i < p.length - 1; i++) {
+            if (p[i].equals("EV_KEY")) return p[i + 1];
+        }
+        return "";
+    }
+
+    // Botão/rolagem do mouse: ou está sendo escolhido para suspender, ou suspende o Vista
+    private void botaoMouseRecebido(String nome) {
+        if (capturandoSuspensao) {
+            capturandoSuspensao = false;
+            aguardandoTecla = false;
+            prefs.edit().putString("suspender_mouse", nome).remove("suspender_tecla").apply();
+            if (suspenderTile != null) ((TextView) suspenderTile.getChildAt(1)).setText(subSuspender());
+            toast("Suspender Vista: " + nome + ".");
+            reabrir(paginaAjustes);
+            return;
+        }
+        if (servico != null) servico.botaoMouse(nome);
+    }
+
+    private String subSuspender() {
+        String m = prefs.getString("suspender_mouse", "");
+        if (!m.isEmpty()) return "Botão do mouse: " + m + " (toque para trocar)";
+        int k = prefs.getInt("suspender_tecla", -1);
+        return k < 0 ? "Selecionar tecla ou botão do mouse" : "Tecla: " + nomeTecla(k) + " (toque para trocar)";
+    }
+
+    private void capturarSuspensao() {
+        capturandoSuspensao = true;
+        aguardandoTecla = true;
+        alvoCaptura = null;
+        trocandoDe = NENHUM;
+        abrirCartao(false);
+        toast("Aperte uma tecla ou um botão do mouse (ou a rolagem).");
     }
 
     private void pararMouse() {
@@ -275,10 +331,44 @@ public class MapeadorOverlay {
         }
     }
 
+    // Chamado pelo serviço ao suspender: a seta vai para o Vista e fica presa lá
+    void modoCamera(boolean on) {
+        modoCamera = on;
+        if (!on || seta == null || setaPar == null) return;
+        String v = prefs.getString("vista", null);
+        if (v == null) return;
+        String[] p = v.split("\\|");
+        if (p.length < 2) return;
+        try {
+            setaX = Float.parseFloat(p[0]);
+            setaY = Float.parseFloat(p[1]);
+        } catch (NumberFormatException erro) {
+            return;
+        }
+        setaPar.x = (int) setaX;
+        setaPar.y = (int) setaY;
+        try {
+            janelas.updateViewLayout(seta, setaPar);
+        } catch (IllegalArgumentException jaRemovida) {
+            // a janela já foi removida
+        }
+    }
+
+    // A seta aparece se estiver ligada e o modo for Virtual (no modo Banda só a real é usada)
+    private boolean setaVisivel() {
+        return prefs.getBoolean("seta_mouse", true) && !"real".equals(prefs.getString("seta_modo", "virtual"));
+    }
+
+    private String textoModoSeta() {
+        return "real".equals(prefs.getString("seta_modo", "virtual"))
+                ? "Banda: só a seta real (sem virtual)" : "GG: seta virtual segue o mouse";
+    }
+
     private void moverSeta(int dx, int dy) {
-        if (!lendoMouse || seta == null || setaPar == null) return;
-        setaX = Math.max(0, Math.min(telaLarg - tamanhoSetaPx(), setaX + dx));
-        setaY = Math.max(0, Math.min(telaAlt - tamanhoSetaPx(), setaY + dy));
+        if (!lendoMouse || seta == null || setaPar == null || modoCamera) return;
+        float k = prefs.getInt("seta_vel", 100) / 100f;   // velocidade ajustável em Ajustes
+        setaX = Math.max(0, Math.min(telaLarg - tamanhoSetaPx(), setaX + dx * k));
+        setaY = Math.max(0, Math.min(telaAlt - tamanhoSetaPx(), setaY + dy * k));
         setaPar.x = (int) setaX;
         setaPar.y = (int) setaY;
         try {
@@ -297,7 +387,7 @@ public class MapeadorOverlay {
         boolean ligada = !prefs.getBoolean("seta_mouse", true);
         prefs.edit().putBoolean("seta_mouse", ligada).apply();
         if (ligada) {
-            if (seta != null) seta.setVisibility(View.VISIBLE);
+            if (seta != null) seta.setVisibility(setaVisivel() ? View.VISIBLE : View.GONE);
             iniciarMouse();
         } else {
             pararMouse();
@@ -676,7 +766,8 @@ public class MapeadorOverlay {
         paginaAjustes.addView(novaLinhaCores());
         paginaAjustes.addView(linhaNum("Tamanho do ponteiro (dp)", 12, 80, 1, 0, numPref("seta_tam", 26),
                 m -> aplicarTamanhoSeta()));
-        paginaAjustes.addView(tile("Importar seta", "Escolha um PNG de skin (seta de mouse) para usar no lugar da padrão",
+        paginaAjustes.addView(linhaNum("Velocidade da seta (%)", 30, 300, 5, 0, numPref("seta_vel", 100), null));
+        paginaAjustes.addView(tile("Importar seta","Escolha um PNG de skin (seta de mouse) para usar no lugar da padrão",
                 this::importarSeta));
         paginaAjustes.addView(tile("Usar seta padrão", "Volta para a seta desenhada", () -> {
             prefs.edit().putBoolean("seta_skin_ativa", false).apply();
@@ -685,6 +776,19 @@ public class MapeadorOverlay {
         }));
         setaTile = tile("Seta do mouse", textoSeta(), this::alternarSeta);
         paginaAjustes.addView(setaTile);
+        suspenderTile = tile("Tecla para suspender", subSuspender(), this::capturarSuspensao);
+        paginaAjustes.addView(suspenderTile);
+        paginaAjustes.addView(texto("Suspenso: a seta fica presa no Vista e o mouse gira a câmera.",
+                11, 0xFF8A8A99, Typeface.NORMAL));
+        paginaAjustes.addView(linhaNum("Sensibilidade X (%)", 10, 400, 5, 0, numPref("vista_sensx", 100), null));
+        paginaAjustes.addView(linhaNum("Sensibilidade Y (%)", 10, 400, 5, 0, numPref("vista_sensy", 100), null));
+        setaModoTile = tile("Modo da seta", textoModoSeta(), () -> {
+            boolean banda = !"real".equals(prefs.getString("seta_modo", "virtual"));
+            prefs.edit().putString("seta_modo", banda ? "real" : "virtual").apply();
+            if (seta != null) seta.setVisibility(setaVisivel() ? View.VISIBLE : View.GONE);
+            ((TextView) setaModoTile.getChildAt(1)).setText(textoModoSeta());
+        });
+        paginaAjustes.addView(setaModoTile);
         paginaAjustes.addView(linhaNum("Tamanho do contador de FPS", 10, 48, 1, 0, numPref("fps_tamanho", 14), null));
         paginaAjustes.addView(texto("O tamanho do contador é aplicado ao tocar em Salvar (se ele estiver ligado).",
                 11, 0xFF8A8A99, Typeface.NORMAL));
@@ -1036,6 +1140,15 @@ public class MapeadorOverlay {
     // Chamado pelo serviço quando você aperta uma tecla enquanto aguardandoTecla
     void tecla(int codigo) {
         aguardandoTecla = false;
+
+        if (capturandoSuspensao) {
+            capturandoSuspensao = false;
+            prefs.edit().putInt("suspender_tecla", codigo).remove("suspender_mouse").apply();
+            if (suspenderTile != null) ((TextView) suspenderTile.getChildAt(1)).setText(subSuspender());
+            toast("Suspender Vista: " + nomeTecla(codigo) + ".");
+            reabrir(paginaAjustes);
+            return;
+        }
 
         if (capturandoJoy != null) {
             String chave = capturandoJoy;
