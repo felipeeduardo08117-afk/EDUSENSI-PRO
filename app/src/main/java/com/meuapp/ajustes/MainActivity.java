@@ -322,11 +322,13 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar x) {}
         });
         novoValor.setText(String.valueOf(alvoLargura));
-        Button menos = criarBotao("−", () -> {
+        Button menos = criarBotao("−", () -> {});
+        Button mais = criarBotao("+", () -> {});
+        repetirAoSegurar(menos, () -> {
             largTocada = true;
             barraLargura.setProgress(barraLargura.getProgress() - 1);
         });
-        Button mais = criarBotao("+", () -> {
+        repetirAoSegurar(mais, () -> {
             largTocada = true;
             barraLargura.setProgress(barraLargura.getProgress() + 1);
         });
@@ -397,25 +399,9 @@ public class MainActivity extends Activity {
         cartao(pagina[0], "Velocidade do ponteiro");
         barra(-7, 7, 0, "", v -> rodar("settings put system pointer_speed " + v));
 
-        cartao(pagina[1], "Mouse Pro (mapeador de teclas)");
-        botao("Abrir o mapeador de teclas", () -> startActivity(new Intent(MainActivity.this, MapeadorActivity.class)));
-
-        cartao(pagina[1], "Meus jogos");
-        botao("Adicionar jogo", this::escolherApp);
+        // Mouse Pro, Meus jogos e Contador de FPS ficam só no menu principal e no menu flutuante
         listaJogos = new LinearLayout(this);
         listaJogos.setOrientation(LinearLayout.VERTICAL);
-        raiz.addView(listaJogos);
-
-        cartao(pagina[1], "Contador de FPS");
-        botao("Ligar contador", this::ligarFps);
-        raiz.addView(criarBotao("Desligar contador",
-                () -> stopService(new Intent(this, FpsService.class))));
-        texto("Tamanho", 14);
-        barra(10, 48, prefs.getInt("fps_tamanho", 14), "", v -> {
-            prefs.edit().putInt("fps_tamanho", v).apply();
-            if (FpsService.ligado) ligarFps();
-        });
-        texto("Arraste o contador com o dedo para qualquer lugar da tela.", 12);
 
         cartao(pagina[1], "Resolução do jogo (gráficos)");
         TextView avisoDown = texto("Deixa só a imagem do jogo mais pixelada ao abrir por aqui (Jogar ou Turbo). Não mexe em DPI, largura mínima nem na tela.", 12);
@@ -1738,6 +1724,33 @@ public class MainActivity extends Activity {
         g.setCornerRadius(30);
         g.setStroke(2, 0xFF2E2E3C);
         v.setBackground(g);
+    }
+
+    // Toque mexe 1 passo; segurando, repete e acelera (igual aos botões de DPI)
+    private void repetirAoSegurar(final Button b, final Runnable passo) {
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        final long[] inicio = new long[1];
+        final Runnable[] repetir = new Runnable[1];
+        repetir[0] = () -> {
+            long t = System.currentTimeMillis() - inicio[0];
+            int vezes = t > 2000 ? 10 : t > 800 ? 5 : 1;
+            for (int i = 0; i < vezes; i++) passo.run();
+            h.postDelayed(repetir[0], t < 800 ? 150 : t < 2000 ? 80 : 40);
+        };
+        b.setOnTouchListener((x, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    inicio[0] = System.currentTimeMillis();
+                    passo.run();
+                    h.postDelayed(repetir[0], 350);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    h.removeCallbacks(repetir[0]);
+                    return true;
+            }
+            return true;
+        });
     }
 
     private Button criarBotao(String s, Runnable acao) {
