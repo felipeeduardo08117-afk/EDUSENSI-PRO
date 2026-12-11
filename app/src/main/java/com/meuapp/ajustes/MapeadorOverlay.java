@@ -1118,10 +1118,10 @@ public class MapeadorOverlay {
         }
         prefs.edit().putString(MapeadorService.PREFIXO + codigo,
                 "tap|" + (telaLarg / 2) + "|" + (telaAlt / 2) + "|0|60|0|0|100").apply();
-        setEdicao(true);
+        // não entra no modo de edição: a camada fica sem tocar a tela, para o mouse continuar funcionando
         redesenharBolhas();
         montarTeclas();
-        toast("Tecla " + nomeTecla(codigo) + " adicionada.");
+        toast("Tecla " + nomeTecla(codigo) + " adicionada. Para mover, use Editar HUD.");
     }
 
     private void capturarFisica() {
