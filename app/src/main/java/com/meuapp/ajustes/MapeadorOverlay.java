@@ -3,7 +3,9 @@ package com.meuapp.ajustes;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -892,6 +894,34 @@ public class MapeadorOverlay {
         lp.leftMargin = (int) cx - tam / 2;
         lp.topMargin = (int) cy - tam / 2;
         camada.addView(t, lp);
+        if (id == JOY) {
+            // Cruz no centro do joystick: marca exatamente o ponto de repouso do dedo
+            Cruz cruz = new Cruz(camada.getContext());
+            cruz.setOnTouchListener(new ToqueBolha(id));
+            FrameLayout.LayoutParams lpCruz = new FrameLayout.LayoutParams(tam, tam);
+            lpCruz.leftMargin = lp.leftMargin;
+            lpCruz.topMargin = lp.topMargin;
+            camada.addView(cruz, lpCruz);
+        }
+    }
+
+    // Desenho da cruz (centro do joystick); só aparece no joystick
+    private class Cruz extends View {
+        private final Paint pincel = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Cruz(Context c) {
+            super(c);
+            pincel.setColor(0xCCFFFFFF);
+            pincel.setStrokeWidth(densidade * 1.5f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = getWidth() / 2f;
+            canvas.drawLine(cx - r * 0.5f, cy, cx + r * 0.5f, cy, pincel);
+            canvas.drawLine(cx, cy - r * 0.5f, cx, cy + r * 0.5f, pincel);
+            canvas.drawCircle(cx, cy, densidade * 2.5f, pincel);
+        }
     }
 
     // Arrastar a bolinha (no modo de edição). Toque 2 vezes abre as opções dela.
