@@ -63,10 +63,8 @@ public class MapeadorService extends AccessibilityService {
     private final boolean[] joyTeclas = new boolean[4];          // W, A, S, D
     private final LinkedHashMap<Integer, Dedo> dedos = new LinkedHashMap<>();
     private int proximoIdToque = ID_TOQUE_INICIO;
-    private boolean emVoo = false;
-    private int geracao = 0;                                     // identifica o gesto atual (ignora callbacks antigos)
     private boolean tickAgendado = false;
-    private final Runnable tick = this::enviar;
+    private final Runnable tick = this::pulsar;
 
     // Um dedo na tela: começa em (px,py), vai até (x,y). Solto = último pedaço.
     static class Dedo {
@@ -329,19 +327,53 @@ public class MapeadorService extends AccessibilityService {
     }
 
     // ---------- Envio dos gestos ----------
+    // Cada pedaço leva TODOS os dedos (mesmo tamanho), para o multi-toque ficar sincronizado.
+    // Modo contínuo (padrão): o próximo pedaço sai no tempo certo, sem esperar o anterior terminar
+    // (até MAX_VOO gestos em voo). Assim o dedo não é solto entre um pedaço e outro.
+    // Modo atual: só envia o próximo quando o anterior termina.
+    private static final int MAX_VOO = 2;
+    private int emVoo = 0;          // gestos enviados e ainda não terminados
+    private int epoca = 0;          // muda quando o sistema cancela um gesto (ignora callbacks antigos)
+    private int cancelamentos = 0;  // muitos cancelamentos seguidos: volta ao modo atual
 
+    private boolean motorContinuo() {
+        return cancelamentos < 3 && prefs.getInt("motor_continuo", 1) == 1;
+    }
+
+    private int maxVoo() {
+        return motorContinuo() ? MAX_VOO : 1;
+    }
+
+    // Pede um pedaço já (ex.: toque novo, tecla solta)
     private void agendarTick() {
-        if (tickAgendado) return;
+        handler.removeCallbacks(tick);
         tickAgendado = true;
         handler.post(tick);
     }
 
-    // Monta um único gesto com todos os dedos e envia. Espera o gesto anterior terminar.
-    private void enviar() {
-        tickAgendado = false;
-        if (emVoo || dedos.isEmpty()) return;
+    private void adiarTick(long ms) {
+        handler.removeCallbacks(tick);
+        tickAgendado = true;
+        handler.postDelayed(tick, ms);
+    }
 
-        // Todos os dedos do gesto têm o mesmo tamanho de pedaço. Se só há teclas seguradas paradas,
+    // Tick: envia o próximo pedaço quando há espaço no pipeline
+    private void pulsar() {
+        tickAgendado = false;
+        if (dedos.isEmpty()) return;
+        if (emVoo >= maxVoo()) {
+            adiarTick(5);
+            return;
+        }
+        long pedaco = enviarPasso();
+        if (motorContinuo() && pedaco > 0 && !dedos.isEmpty()) adiarTick(pedaco);
+    }
+
+    // Monta e envia um pedaço com todos os dedos. Devolve a duração do pedaço (0 = nada enviado).
+    private long enviarPasso() {
+        if (dedos.isEmpty()) return 0;
+
+        // Todos os dedos do pedaço têm o mesmo tamanho. Se só há teclas seguradas paradas,
         // o pedaço é maior (menos cortes); se algum dedo se mexe ou é toque curto, usa DUR.
         boolean mexe = false, temTap = false;
         for (Dedo d : dedos.values()) {
@@ -352,6 +384,7 @@ public class MapeadorService extends AccessibilityService {
 
         GestureDescription.Builder b = new GestureDescription.Builder();
         List<Integer> fim = new ArrayList<>();
+        final HashMap<Integer, float[]> ate = new HashMap<>();   // ponto final de cada dedo neste pedaço
         for (Map.Entry<Integer, Dedo> e : dedos.entrySet()) {
             Dedo d = e.getValue();
             float x = d.x, y = d.y;
@@ -379,48 +412,57 @@ public class MapeadorService extends AccessibilityService {
                     : d.ultimo.continueStroke(p, 0, pedaco, continua);
             b.addStroke(parte);
             d.ultimo = parte;
-            d.pendX = x;
-            d.pendY = y;
+            ate.put(e.getKey(), new float[]{x, y});
             d.px = x;
             d.py = y;
             if (d.solto) fim.add(e.getKey());
         }
         for (Integer k : fim) dedos.remove(k);
 
-        emVoo = true;
-        final int g = ++geracao;
+        final int ep = epoca;
+        emVoo++;
         boolean ok = dispatchGesture(b.build(), new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription gesto) {
-                if (g == geracao) confirmar();
-                terminou(g);
+                emVoo--;
+                if (ep == epoca) confirmar(ate);
+                terminou();
             }
 
             @Override
             public void onCancelled(GestureDescription gesto) {
-                // o sistema cancelou o gesto: cada dedo recomeça do último ponto que o jogo recebeu
-                if (g == geracao) recomecar();
-                terminou(g);
+                // o sistema cancelou: cada dedo recomeça do último ponto que o jogo recebeu
+                emVoo--;
+                if (ep == epoca) falhou();
+                terminou();
             }
         }, handler);
         if (!ok) {
-            // o sistema recusou: recomeça os dedos do ponto atual
-            recomecar();
-            emVoo = false;
+            // o sistema recusou o gesto: recomeça os dedos do último ponto confirmado
+            emVoo--;
+            if (ep == epoca) falhou();
         }
-        if (!dedos.isEmpty()) agendarTick();
+        return pedaco;
     }
 
-    // Cada dedo volta a ser um traço novo, começando no último ponto onde estava
-    // Gesto terminou: o que foi enviado agora é o ponto confirmado de cada dedo
-    private void confirmar() {
-        for (Dedo d : dedos.values()) {
-            d.cfx = d.pendX;
-            d.cfy = d.pendY;
+    // Gesto terminou: os pontos enviados nele viraram os pontos confirmados de cada dedo
+    private void confirmar(HashMap<Integer, float[]> ate) {
+        for (Map.Entry<Integer, float[]> e : ate.entrySet()) {
+            Dedo d = dedos.get(e.getKey());
+            if (d != null) {
+                d.cfx = e.getValue()[0];
+                d.cfy = e.getValue()[1];
+            }
         }
     }
 
-    // Gesto cancelado: os traços enviados não valeram, então cada dedo volta ao último ponto confirmado
+    // Gesto cancelado: os traços não valeram, e cada dedo volta ao último ponto confirmado
+    private void falhou() {
+        epoca++;
+        cancelamentos++;
+        recomecar();
+    }
+
     private void recomecar() {
         for (Dedo d : dedos.values()) {
             d.ultimo = null;
@@ -429,10 +471,9 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    private void terminou(int g) {
-        if (g != geracao) return; // callback de um gesto antigo
-        emVoo = false;
-        if (!dedos.isEmpty()) agendarTick();
+    private void terminou() {
+        // no modo atual, o próximo pedaço sai quando este termina; no contínuo, o tick já cuida disso
+        if (!motorContinuo() && !dedos.isEmpty()) agendarTick();
     }
 
     // ---------- Overlay e ciclo de vida ----------
@@ -575,8 +616,8 @@ public class MapeadorService extends AccessibilityService {
         handler.removeCallbacksAndMessages(null);
         agendados.clear();
         dedos.clear();
-        emVoo = false;
-        geracao++;
+        emVoo = 0;
+        epoca++;
         tickAgendado = false;
         for (int i = 0; i < joyTeclas.length; i++) joyTeclas[i] = false;
     }
