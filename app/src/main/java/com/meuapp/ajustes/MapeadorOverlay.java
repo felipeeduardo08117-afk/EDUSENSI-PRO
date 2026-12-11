@@ -198,6 +198,11 @@ public class MapeadorOverlay {
                         menuPar.x = px0 + (int) dx;
                         menuPar.y = py0 + (int) dy;
                         atualizarMenu();
+                        // com a central fechada, o botão E guarda onde você deixou
+                        if (menuPar.gravity == (Gravity.TOP | Gravity.START)) {
+                            xFechado = menuPar.x;
+                            yFechado = menuPar.y;
+                        }
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
@@ -206,6 +211,36 @@ public class MapeadorOverlay {
             }
             return false;
         }
+    }
+
+    // ---------- Edição do HUD: Salvar grava; X sem salvar descarta ----------
+
+    // Como estava o HUD quando entrou em Editar HUD (para descartar se fechar sem salvar)
+    private java.util.Map<String, Object> instantaneoHud;
+
+    private void iniciarEdicao() {
+        instantaneoHud = new java.util.HashMap<>();
+        for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+            if (ehChaveHud(e.getKey())) instantaneoHud.put(e.getKey(), e.getValue());
+        }
+    }
+
+    private void cancelarEdicao() {
+        SharedPreferences.Editor ed = prefs.edit();
+        for (String k : new ArrayList<>(prefs.getAll().keySet())) {
+            if (ehChaveHud(k)) ed.remove(k);
+        }
+        if (instantaneoHud != null) {
+            for (java.util.Map.Entry<String, Object> e : instantaneoHud.entrySet()) {
+                Object v = e.getValue();
+                if (v instanceof Integer) ed.putInt(e.getKey(), (Integer) v);
+                else if (v instanceof String) ed.putString(e.getKey(), (String) v);
+            }
+        }
+        ed.apply();
+        instantaneoHud = null;
+        setEdicao(false);
+        redesenharBolhas();
     }
 
     // ---------- Botão E e cartão da central ----------
@@ -265,7 +300,11 @@ public class MapeadorOverlay {
         textos.addView(texto("Central do HUD", 11, 0xFF8A8A99, Typeface.NORMAL));
         TextView fechar = texto("×", 22, 0xFF8A8A99, Typeface.NORMAL);
         fechar.setPadding(dp(10), 0, dp(4), 0);
-        fechar.setOnClickListener(v -> abrirCartao(false));
+        fechar.setOnClickListener(v -> {
+            // Fechar no X sem Salvar descarta o que foi mexido no HUD e sai do modo editar
+            if (editando) cancelarEdicao();
+            abrirCartao(false);
+        });
         cabecalho.addView(marca, new LinearLayout.LayoutParams(dp(32), dp(32)));
         LinearLayout.LayoutParams lpTextos = new LinearLayout.LayoutParams(0, -2, 1f);
         lpTextos.leftMargin = dp(10);
@@ -276,7 +315,10 @@ public class MapeadorOverlay {
 
         // Páginas
         paginaPrincipal = pagina(null, null, c);
-        paginaPrincipal.addView(tile("Editar HUD", "Mover teclas, vista e joystick", () -> mostrarPagina(paginaHud)));
+        paginaPrincipal.addView(tile("Editar HUD", "Mover teclas, vista e joystick", () -> {
+            iniciarEdicao();
+            mostrarPagina(paginaHud);
+        }));
         LinearLayout fpsTile = tile("Contador de FPS", "", this::alternarFps);
         txtFps = (TextView) fpsTile.getChildAt(1);
         paginaPrincipal.addView(fpsTile);
@@ -297,6 +339,7 @@ public class MapeadorOverlay {
         paginaHud.addView(tile("Adicionar joystick", "Movimento com W A S D", this::adicionarJoystick));
         paginaHud.addView(tile("Salvar", "Guarda o HUD no perfil em uso e trava as posições", () -> {
             salvarPerfilAtivo();
+            instantaneoHud = null;
             setEdicao(false);
         }));
         paginaHud.addView(tile("Ver perfil", "Perfis 1, 2 e 3", () -> mostrarPagina(paginaPerfil)));
