@@ -43,7 +43,6 @@ public class MapeadorService extends AccessibilityService {
     private final HashMap<Integer, Long> ultimoDisparo = new HashMap<>();
     private final HashMap<Integer, Runnable> agendados = new HashMap<>();
     private final boolean[] joyTeclas = new boolean[4];          // W, A, S, D
-    private final Runnable[] soltarJoy = new Runnable[4];        // soltura adiada de cada tecla do joystick
     private final LinkedHashMap<Integer, Dedo> dedos = new LinkedHashMap<>();
     private int proximoIdToque = ID_TOQUE_INICIO;
     private boolean emVoo = false;
@@ -75,6 +74,7 @@ public class MapeadorService extends AccessibilityService {
         long atraso, duracao = 60, depois;
         boolean repetir;
         long intervalo = 100;
+        boolean aoSoltar;   // toque só quando a tecla é solta (não vale para Segurar)
 
         static Config ler(String s) {
             if (s == null) return null;
@@ -92,6 +92,7 @@ public class MapeadorService extends AccessibilityService {
                     c.repetir = p[6].equals("1");
                     c.intervalo = Math.max(20, Long.parseLong(p[7]));
                 }
+                if (p.length >= 9) c.aoSoltar = p[8].equals("1");
                 return c;
             } catch (NumberFormatException erro) {
                 return null;
@@ -100,7 +101,7 @@ public class MapeadorService extends AccessibilityService {
 
         String texto() {
             return modo + "|" + (int) x + "|" + (int) y + "|" + atraso + "|" + duracao + "|" + depois
-                    + "|" + (repetir ? "1" : "0") + "|" + intervalo;
+                    + "|" + (repetir ? "1" : "0") + "|" + intervalo + "|" + (aoSoltar ? "1" : "0");
         }
     }
 
@@ -125,6 +126,13 @@ public class MapeadorService extends AccessibilityService {
             }
             return true;
         }
+        // Tecla que esconde e mostra o HUD (escolhida em Ajustes)
+        if (overlay != null && e.getKeyCode() == prefs.getInt("tecla_esconder", -1)) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                overlay.alternarVisibilidade();
+            }
+            return true;
+        }
         if (joyTratar(e)) return true;
 
         int tecla = e.getKeyCode();
@@ -143,6 +151,7 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private void teclaBaixo(final int tecla, final Config c) {
+        if (c.aoSoltar && !c.modo.equals("hold")) return; // este toque só sai ao soltar a tecla
         long agora = SystemClock.uptimeMillis();
         Long ultimo = ultimoDisparo.get(tecla);
         if (ultimo != null && agora - ultimo < c.depois) return; // delay entre apertos
@@ -163,7 +172,11 @@ public class MapeadorService extends AccessibilityService {
 
     private void teclaCima(int tecla, Config c) {
         cancelar(tecla);
-        if (c.modo.equals("hold")) soltar(tecla);
+        if (c.modo.equals("hold")) {
+            soltar(tecla);
+        } else if (c.aoSoltar) {
+            toque(c.x, c.y, c.duracao);
+        }
     }
 
     private void cancelar(int tecla) {
@@ -206,36 +219,25 @@ public class MapeadorService extends AccessibilityService {
     // ---------- Joystick (W A S D) ----------
 
     private boolean joyTratar(KeyEvent e) {
+        // Teclas de andar podem ser trocadas em Joystick > Teclas de andar (padrão W A S D)
         int idx;
-        switch (e.getKeyCode()) {
-            case KeyEvent.KEYCODE_W: idx = 0; break;
-            case KeyEvent.KEYCODE_A: idx = 1; break;
-            case KeyEvent.KEYCODE_S: idx = 2; break;
-            case KeyEvent.KEYCODE_D: idx = 3; break;
-            default: return false;
-        }
+        int tecla = e.getKeyCode();
+        if (tecla == prefs.getInt("joy_w", KeyEvent.KEYCODE_W)) idx = 0;
+        else if (tecla == prefs.getInt("joy_a", KeyEvent.KEYCODE_A)) idx = 1;
+        else if (tecla == prefs.getInt("joy_s", KeyEvent.KEYCODE_S)) idx = 2;
+        else if (tecla == prefs.getInt("joy_d", KeyEvent.KEYCODE_D)) idx = 3;
+        else return false;
         float[] j = lerNums(prefs.getString("joy", null));
         if (j == null) return false;
 
         if (e.getAction() == KeyEvent.ACTION_DOWN) {
-            // aperto de novo: cancela a soltura pendente e segue segurando
-            if (soltarJoy[idx] != null) {
-                handler.removeCallbacks(soltarJoy[idx]);
-                soltarJoy[idx] = null;
-            }
             if (e.getRepeatCount() == 0) joyTeclas[idx] = true;
-            joyAtualizar(j[0], j[1], j[2]);
         } else if (e.getAction() == KeyEvent.ACTION_UP) {
-            // soltura adiada: um "soltar" seguido de novo aperto em 80 ms não derruba o analógico
-            final int i = idx;
-            if (soltarJoy[i] != null) handler.removeCallbacks(soltarJoy[i]);
-            soltarJoy[i] = () -> {
-                soltarJoy[i] = null;
-                joyTeclas[i] = false;
-                joyAtualizar(j[0], j[1], j[2]);
-            };
-            handler.postDelayed(soltarJoy[i], 80);
+            joyTeclas[idx] = false;
+        } else {
+            return true;
         }
+        joyAtualizar(j[0], j[1], j[2]);
         return true;
     }
 
@@ -328,7 +330,8 @@ public class MapeadorService extends AccessibilityService {
             }
             Path p = new Path();
             p.moveTo(d.px, d.py);
-            if (x == d.px && y == d.py) x += 0.5f; // caminho não pode ser vazio
+            // dedo parado: deslocamento de 0,01 px (invisível), para o traço não ficar vazio sem tremer
+            if (x == d.px && y == d.py) x += 0.01f;
             p.lineTo(x, y);
             boolean continua = !d.solto;
             GestureDescription.StrokeDescription parte = d.ultimo == null
