@@ -1027,7 +1027,9 @@ public class MainActivity extends Activity {
 
         LinearLayout topo = linha();
         topo.setGravity(Gravity.CENTER_VERTICAL);
-        TextView titulo = texto("EDUSENSI PRO", 18);
+        TextView titulo = new TextView(this);
+        titulo.setText("EDUSENSI PRO");
+        titulo.setTextSize(18);
         titulo.setTypeface(Typeface.DEFAULT_BOLD);
         titulo.setTextColor(Color.WHITE);
         topo.addView(titulo, new LinearLayout.LayoutParams(0, -2, 1));
@@ -1114,7 +1116,9 @@ public class MainActivity extends Activity {
         LinearLayout caixa = new LinearLayout(this);
         caixa.setOrientation(LinearLayout.VERTICAL);
         caixa.setPadding((int) (20 * dens), (int) (16 * dens), (int) (20 * dens), (int) (16 * dens));
-        TextView t = texto(nome(pacote), 18);
+        TextView t = new TextView(this);
+        t.setText(nome(pacote));
+        t.setTextSize(18);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setTextColor(Color.WHITE);
         t.setGravity(Gravity.CENTER);
