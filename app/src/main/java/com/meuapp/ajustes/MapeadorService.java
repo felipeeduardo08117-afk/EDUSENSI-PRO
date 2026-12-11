@@ -61,11 +61,20 @@ public class MapeadorService extends AccessibilityService {
         boolean esperando;  // joystick: primeiro pedaço parado no centro
         float alvoX, alvoY;
 
+        // último ponto que o sistema confirmou (onde o jogo sabe que o dedo está)
+        float cfx, cfy;
+        // ponto do último traço enviado (confirmado só quando o gesto termina)
+        float pendX, pendY;
+
         Dedo(float x, float y) {
             this.x = x;
             this.y = y;
             this.px = x;
             this.py = y;
+            this.cfx = x;
+            this.cfy = y;
+            this.pendX = x;
+            this.pendY = y;
         }
     }
 
@@ -345,6 +354,8 @@ public class MapeadorService extends AccessibilityService {
                     : d.ultimo.continueStroke(p, 0, DUR, continua);
             b.addStroke(parte);
             d.ultimo = parte;
+            d.pendX = x;
+            d.pendY = y;
             d.px = x;
             d.py = y;
             if (d.solto) fim.add(e.getKey());
@@ -356,12 +367,13 @@ public class MapeadorService extends AccessibilityService {
         boolean ok = dispatchGesture(b.build(), new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription gesto) {
+                if (g == geracao) confirmar();
                 terminou(g);
             }
 
             @Override
             public void onCancelled(GestureDescription gesto) {
-                // o sistema cancelou o gesto: os traços seguintes não existem mais, então cada dedo recomeça
+                // o sistema cancelou o gesto: cada dedo recomeça do último ponto que o jogo recebeu
                 if (g == geracao) recomecar();
                 terminou(g);
             }
@@ -375,8 +387,21 @@ public class MapeadorService extends AccessibilityService {
     }
 
     // Cada dedo volta a ser um traço novo, começando no último ponto onde estava
+    // Gesto terminou: o que foi enviado agora é o ponto confirmado de cada dedo
+    private void confirmar() {
+        for (Dedo d : dedos.values()) {
+            d.cfx = d.pendX;
+            d.cfy = d.pendY;
+        }
+    }
+
+    // Gesto cancelado: os traços enviados não valeram, então cada dedo volta ao último ponto confirmado
     private void recomecar() {
-        for (Dedo d : dedos.values()) d.ultimo = null;
+        for (Dedo d : dedos.values()) {
+            d.ultimo = null;
+            d.px = d.cfx;
+            d.py = d.cfy;
+        }
     }
 
     private void terminou(int g) {
