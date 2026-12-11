@@ -38,6 +38,7 @@ public class MapeadorService extends AccessibilityService {
     private static final int ID_TOQUE_INICIO = 1000000;
 
     private MapeadorOverlay overlay;
+    private String pacoteAberto;   // jogo com o mapeador aberto (fecha junto com ele)
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final HashMap<Integer, Long> ultimoDisparo = new HashMap<>();
@@ -383,6 +384,7 @@ public class MapeadorService extends AccessibilityService {
 
     // Abre a janela flutuante sobre o jogo
     public void abrirOverlay(String pacote) {
+        pacoteAberto = pacote;
         handler.post(() -> {
             fecharOverlay();
             overlay = new MapeadorOverlay(this, pacote);
@@ -407,7 +409,16 @@ public class MapeadorService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent evento) {
-        // Só usamos as teclas; os eventos de tela não são necessários.
+        // Quando o jogo fecha (outra tela vai para o primeiro plano), o mapeador fecha junto.
+        // Vale para qualquer jogo: compara o pacote da janela com o do jogo aberto.
+        if (overlay == null || evento.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        CharSequence janela = evento.getPackageName();
+        if (janela == null) return;
+        String pkg = janela.toString();
+        if (pkg.equals(pacoteAberto) || pkg.equals(getPackageName())) return;
+        // teclado e barra do sistema não fecham o mapeador
+        if (pkg.contains("systemui") || pkg.contains("inputmethod") || pkg.contains("keyboard")) return;
+        fecharOverlay();
     }
 
     @Override
