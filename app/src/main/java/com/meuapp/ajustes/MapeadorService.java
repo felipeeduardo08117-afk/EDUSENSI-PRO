@@ -252,7 +252,6 @@ public class MapeadorService extends AccessibilityService {
     }
 
     // ---------- Joystick (W A S D) ----------
-    // ID_JOY já existe no seu código original (usei o mesmo valor)
 
     private boolean joyTratar(KeyEvent e) {
         // Teclas de andar podem ser trocadas em Joystick > Teclas de andar (padrão W A S D)
@@ -370,6 +369,10 @@ public class MapeadorService extends AccessibilityService {
         if (precisa && motorContinuo() && !dedos.isEmpty()) adiarTick(DUR);
     }
 
+    // Monta e envia um gesto com os dedos que precisam de traço agora.
+    // Tecla segurada parada NÃO recebe pedaços: o dedo fica apertado (um toque que começa e
+    // só é soltado quando a tecla é solta), como um dedo de verdade. Toque curto e movimento usam DUR.
+    // Devolve true se ainda há algo a enviar (toque em andamento ou dedo com movimento pendente).
     private boolean enviarPasso() {
         if (dedos.isEmpty()) return false;
 
@@ -476,6 +479,7 @@ public class MapeadorService extends AccessibilityService {
         return temPendencia();
     }
 
+    // Ainda há toque em andamento ou dedo com movimento pendente?
     private boolean temPendencia() {
         for (Dedo d : dedos.values()) {
             if (d.restanteMs > 0 || d.x != d.px || d.y != d.py || d.esperando) return true;
@@ -483,6 +487,7 @@ public class MapeadorService extends AccessibilityService {
         return false;
     }
 
+    // Gesto terminou: os pontos enviados nele viraram os pontos confirmados de cada dedo
     private void confirmar(HashMap<Integer, float[]> ate) {
         for (Map.Entry<Integer, float[]> e : ate.entrySet()) {
             Dedo d = dedos.get(e.getKey());
@@ -493,6 +498,7 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
+    // Gesto cancelado: os traços não valeram, e cada dedo volta ao último ponto confirmado
     private void falhou() {
         epoca++;
         cancelamentos++;
@@ -535,7 +541,6 @@ public class MapeadorService extends AccessibilityService {
     }
 
     // ---------- Vista: o mouse gira a câmera a partir do ponto da vista ----------
-
     private static final int ID_VISTA_BASE = 3000000;
     private int idVista = ID_VISTA_BASE;
     private boolean vistaEmCurso = false;
