@@ -46,7 +46,7 @@ public class MapeadorOverlay {
     static final int NENHUM = -999;
     static final int JOY = -1;
     static final int VISTA = -2;
-    private static final int LARGURA_CARTAO = 340;
+    private static final int LARGURA_CARTAO = 460;
 
     // Teclas que aparecem na lista para adicionar
     private static final List<Integer> TECLAS = new ArrayList<>();
@@ -85,6 +85,7 @@ public class MapeadorOverlay {
 
     private FrameLayout camada;
     private WindowManager.LayoutParams camadaPar, menuPar;
+    private int xFechado, yFechado;   // posição do botão E enquanto a central está fechada
     private LinearLayout menuRaiz, cartao, botaoE;
     private final List<LinearLayout> todasPaginas = new ArrayList<>();
     private LinearLayout paginaPrincipal, paginaHud, paginaTeclas, paginaConfig, paginaJoy,
@@ -220,6 +221,19 @@ public class MapeadorOverlay {
     }
 
     private void abrirCartao(boolean abrir) {
+        if (abrir) {
+            // Guarda onde estava o botão E e abre a central no topo, no meio da tela
+            xFechado = menuPar.x;
+            yFechado = menuPar.y;
+            menuPar.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            menuPar.x = 0;
+            menuPar.y = dp(8);
+        } else {
+            // Volta o botão E para onde estava antes
+            menuPar.gravity = Gravity.TOP | Gravity.START;
+            menuPar.x = xFechado;
+            menuPar.y = yFechado;
+        }
         botaoE.setVisibility(abrir ? View.GONE : View.VISIBLE);
         cartao.setVisibility(abrir ? View.VISIBLE : View.GONE);
         if (abrir) mostrarPagina(paginaPrincipal);
@@ -878,7 +892,7 @@ public class MapeadorOverlay {
             }
             MapeadorService.Config c = MapeadorService.Config.ler(String.valueOf(e.getValue()));
             if (c == null) continue;
-            int cor = c.modo.equals("hold") ? 0xCC8B5CF6 : c.modo.equals("macro") ? 0xCC3A3A4A : 0xCCFF1A1A;
+            int cor = c.modo.equals("hold") ? 0xCCB3142B : c.modo.equals("macro") ? 0xCC3A3A4A : 0xCCFF1A1A;
             addBolha(codigo, c.x, c.y, tam, alpha, nomeTecla(codigo), cor, 0xFFFFFFFF);
         }
     }
@@ -930,7 +944,7 @@ public class MapeadorOverlay {
 
         GuiaView(Context c) {
             super(c);
-            pincel.setColor(0x996C7BFF);
+            pincel.setColor(0x99FF1A1A);
             pincel.setStrokeWidth(densidade);
         }
 
@@ -972,7 +986,7 @@ public class MapeadorOverlay {
             canvas.drawLine(cx, cy - r * 0.5f, cx, cy + r * 0.5f, pincel);
             // 4 pontos nas bordas do anel (como na referência)
             pincel.setStyle(Paint.Style.FILL);
-            pincel.setColor(0xCC4D6BFF);
+            pincel.setColor(0xCCFF1A1A);
             float ponto = densidade * 4f;
             canvas.drawCircle(cx, cy - r, ponto, pincel);
             canvas.drawCircle(cx, cy + r, ponto, pincel);
