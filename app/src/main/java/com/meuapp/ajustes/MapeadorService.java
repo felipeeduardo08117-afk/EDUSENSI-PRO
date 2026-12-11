@@ -34,7 +34,7 @@ public class MapeadorService extends AccessibilityService {
     static MapeadorService ativo;
     static float origemX = 0, origemY = 0;
 
-    private static final int DUR = 30;
+    private static final int DUR = 1;                    // segmento de 1ms (crucial para segurar sem cancelar)
     private static final int ID_TOQUE_INICIO = 1000000;
 
     static final int MOUSE_1 = 90001, MOUSE_5 = 90005;
@@ -236,7 +236,7 @@ public class MapeadorService extends AccessibilityService {
         agendarTick();
     }
 
-    // ---------- Joystick ---------- (mesmo código de antes)
+    // ---------- Joystick (W A S D) ----------
     private boolean joyTratar(KeyEvent e) {
         int idx;
         int tecla = e.getKeyCode();
@@ -311,7 +311,7 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    // ---------- Envio dos gestos (com RETRY para evitar cancelamento) ----------
+    // ---------- Envio dos gestos (RETRY + SEGMENTOS DE 1MS) ----------
     private static final int MAX_VOO = 2;
     private int emVoo = 0;
     private int epoca = 0;
@@ -367,7 +367,7 @@ public class MapeadorService extends AccessibilityService {
                 p.moveTo(d.px + origemX, d.py + origemY);
                 GestureDescription.StrokeDescription aperta = new GestureDescription.StrokeDescription(p, 0, 1, true);
                 b.addStroke(aperta);
-                d.ultimo = aperta;
+                d.ultimo = aperte;
                 d.iniciado = true;
                 if (d.esperando) {
                     d.esperando = false;
@@ -505,7 +505,7 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    // Vista (igual)
+    // Vista (igual ao anterior)
     private static final int ID_VISTA_BASE = 3000000;
     private int idVista = ID_VISTA_BASE;
     private boolean vistaEmCurso = false;
