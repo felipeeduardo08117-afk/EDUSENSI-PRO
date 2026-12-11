@@ -55,6 +55,8 @@ public class MainActivity extends Activity {
     static final int FUNDO = 0xFF0F0F14, CARTAO = 0xFF1C1C26, BOTAO = 0xFF2D2D3D;
 
     private LinearLayout raiz, listaJogos;
+    private View telaConfig;      // configurações antigas (abas)
+    private boolean naConfig;     // true quando as configurações estão abertas
     private TextView status, log, larguraAtual;
     private Button conectar;
     private final List<Button> botoesDown = new ArrayList<>();
@@ -163,7 +165,8 @@ public class MainActivity extends Activity {
         android.widget.FrameLayout raizFundo = new android.widget.FrameLayout(this);
         raizFundo.addView(new FundoRede(this), new android.widget.FrameLayout.LayoutParams(-1, -1));
         raizFundo.addView(base, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        setContentView(raizFundo);
+        telaConfig = raizFundo;
+        mostrarInicio();
 
         LinearLayout colEsq = new LinearLayout(this);
         colEsq.setOrientation(LinearLayout.VERTICAL);
@@ -972,12 +975,16 @@ public class MainActivity extends Activity {
 
     // Abre o jogo, liga o contador de FPS e mostra a janela flutuante do Mouse Pro
     private void abrirComMapeador(String pacote) {
+        abrirComMapeador(pacote, false);
+    }
+
+    private void abrirComMapeador(String pacote, boolean turbo) {
         if (MapeadorService.ativo == null) {
             aviso("Ative o Mouse Pro do Edusensi nas configurações de acessibilidade.");
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
             return;
         }
-        jogar(pacote, false);
+        jogar(pacote, turbo);
         if (!FpsService.ligado) {
             if (Settings.canDrawOverlays(this)) {
                 startForegroundService(new Intent(this, FpsService.class));
@@ -988,6 +995,161 @@ public class MainActivity extends Activity {
         tela.postDelayed(() -> {
             if (MapeadorService.ativo != null) MapeadorService.ativo.abrirOverlay(pacote);
         }, 1500);
+    }
+
+    // ---------- Tela inicial deitada (estilo MSI App Player) ----------
+
+    private void mostrarInicio() {
+        naConfig = false;
+        setContentView(montarInicio());
+    }
+
+    private void abrirConfig() {
+        naConfig = true;
+        setContentView(telaConfig);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (naConfig) mostrarInicio();
+        else super.onBackPressed();
+    }
+
+    // Grade só com os ícones dos jogos, um "+" para adicionar e a engrenagem para as configurações
+    private View montarInicio() {
+        float dens = getResources().getDisplayMetrics().density;
+        android.widget.FrameLayout raizI = new android.widget.FrameLayout(this);
+        raizI.addView(new FundoRede(this), new android.widget.FrameLayout.LayoutParams(-1, -1));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding((int) (28 * dens), (int) (16 * dens), (int) (28 * dens), 0);
+        raizI.addView(col, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout topo = linha();
+        topo.setGravity(Gravity.CENTER_VERTICAL);
+        TextView titulo = texto("EDUSENSI PRO", 18);
+        titulo.setTypeface(Typeface.DEFAULT_BOLD);
+        titulo.setTextColor(Color.WHITE);
+        topo.addView(titulo, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView engrenagem = new TextView(this);
+        engrenagem.setText("⚙");
+        engrenagem.setTextSize(28);
+        engrenagem.setTextColor(Color.WHITE);
+        engrenagem.setPadding((int) (12 * dens), 0, (int) (12 * dens), 0);
+        engrenagem.setOnClickListener(v -> abrirConfig());
+        topo.addView(engrenagem);
+        col.addView(topo, new LinearLayout.LayoutParams(-1, -2));
+
+        ScrollView rolagem = new ScrollView(this);
+        LinearLayout grade = new LinearLayout(this);
+        grade.setOrientation(LinearLayout.VERTICAL);
+        grade.setPadding(0, (int) (16 * dens), 0, (int) (16 * dens));
+        rolagem.addView(grade);
+        col.addView(rolagem, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        // Quantas colunas cabem na largura da tela
+        int lado = (int) (96 * dens), margem = (int) (6 * dens);
+        int largura = getResources().getDisplayMetrics().widthPixels;
+        int colunas = Math.max(3, (largura - (int) (56 * dens)) / (lado + 2 * margem));
+
+        String[] pacotes = jogos().toArray(new String[0]);
+        int total = pacotes.length + 1; // +1 é o botão de adicionar
+        LinearLayout linhaAtual = null;
+        for (int i = 0; i < total; i++) {
+            if (i % colunas == 0) {
+                linhaAtual = linha();
+                grade.addView(linhaAtual);
+            }
+            View t = i < pacotes.length ? tileJogo(pacotes[i]) : tileMais();
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(lado, lado);
+            lp.setMargins(margem, margem, margem, margem);
+            linhaAtual.addView(t, lp);
+        }
+        return raizI;
+    }
+
+    private View tileJogo(String pacote) {
+        float dens = getResources().getDisplayMetrics().density;
+        android.widget.FrameLayout t = new android.widget.FrameLayout(this);
+        GradientDrawable fundo = new GradientDrawable();
+        fundo.setColor(0xFF1B1B26);
+        fundo.setCornerRadius(20 * dens);
+        t.setBackground(fundo);
+        ImageView icone = new ImageView(this);
+        int pad = (int) (12 * dens);
+        icone.setPadding(pad, pad, pad, pad);
+        try {
+            icone.setImageDrawable(getPackageManager().getApplicationIcon(pacote));
+        } catch (Exception ignorado) {
+        }
+        t.addView(icone, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        t.setOnClickListener(v -> menuJogoInicio(pacote));
+        t.setOnLongClickListener(v -> {
+            removerJogo(pacote);
+            return true;
+        });
+        return t;
+    }
+
+    private View tileMais() {
+        float dens = getResources().getDisplayMetrics().density;
+        android.widget.FrameLayout t = new android.widget.FrameLayout(this);
+        GradientDrawable fundo = new GradientDrawable();
+        fundo.setColor(0xFF1B1B26);
+        fundo.setCornerRadius(20 * dens);
+        t.setBackground(fundo);
+        TextView mais = new TextView(this);
+        mais.setText("+");
+        mais.setTextSize(40);
+        mais.setTextColor(0xFFFF1A1A);
+        mais.setGravity(Gravity.CENTER);
+        t.addView(mais, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        t.setOnClickListener(v -> escolherApp());
+        return t;
+    }
+
+    // Ao tocar no jogo: só duas opções
+    private void menuJogoInicio(String pacote) {
+        float dens = getResources().getDisplayMetrics().density;
+        LinearLayout caixa = new LinearLayout(this);
+        caixa.setOrientation(LinearLayout.VERTICAL);
+        caixa.setPadding((int) (20 * dens), (int) (16 * dens), (int) (20 * dens), (int) (16 * dens));
+        TextView t = texto(nome(pacote), 18);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.WHITE);
+        t.setGravity(Gravity.CENTER);
+        caixa.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        final AlertDialog[] dlg = new AlertDialog[1];
+        Button jogarB = criarBotao("JOGAR", () -> {
+            dlg[0].dismiss();
+            abrirComMapeador(pacote, false);
+        });
+        Button turbo = criarBotao("TURBINAR E JOGAR", () -> {
+            dlg[0].dismiss();
+            abrirComMapeador(pacote, true);
+        });
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(-1, -2);
+        lp1.topMargin = (int) (12 * dens);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(-1, -2);
+        lp2.topMargin = (int) (12 * dens);
+        caixa.addView(jogarB, lp1);
+        caixa.addView(turbo, lp2);
+        dlg[0] = new AlertDialog.Builder(this).setView(caixa).create();
+        dlg[0].show();
+    }
+
+    // Segurar o ícone remove o jogo da lista (com confirmação)
+    private void removerJogo(String pacote) {
+        new AlertDialog.Builder(this)
+                .setMessage("Remover " + nome(pacote) + " da lista?")
+                .setPositiveButton("Remover", (d, w) -> {
+                    Set<String> s = jogos();
+                    s.remove(pacote);
+                    prefs.edit().putStringSet("jogos", s).apply();
+                    mostrarInicio();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     private void menuJogo(String pacote) {
