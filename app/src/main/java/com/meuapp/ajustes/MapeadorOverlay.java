@@ -264,7 +264,11 @@ public class MapeadorOverlay {
             menuPar.x = 0;
             menuPar.y = dp(8);
         } else {
-            // Volta o botão E para onde estava antes
+            // Volta o botão E para onde a central estava quando foi fechada (inclusive se você arrastou a central)
+            int[] pos = new int[2];
+            cartao.getLocationOnScreen(pos);
+            xFechado = pos[0];
+            yFechado = pos[1];
             menuPar.gravity = Gravity.TOP | Gravity.START;
             menuPar.x = xFechado;
             menuPar.y = yFechado;
