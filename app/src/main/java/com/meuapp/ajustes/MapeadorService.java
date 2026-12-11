@@ -429,7 +429,17 @@ public class MapeadorService extends AccessibilityService {
             }
             boolean parado = x == d.px && y == d.py;
             // tecla segurada parada e ainda apertada: não precisa de nada agora
-            if (!toque && parado && !d.solto) continue;
+            if (!toque && parado && !d.solto) {
+                // tecla segurada parada: continua apertada neste gesto (se não for incluída, o sistema solta o dedo)
+                Path fica = new Path();
+                fica.moveTo(d.px + origemX, d.py + origemY);
+                GestureDescription.StrokeDescription continuacao = d.ultimo.continueStroke(fica, 0, 1, true);
+                b.addStroke(continuacao);
+                d.ultimo = continuacao;
+                ate.put(e.getKey(), new float[]{d.px, d.py});
+                algum = true;
+                continue;
+            }
 
             Path p = new Path();
             p.moveTo(d.px + origemX, d.py + origemY);
