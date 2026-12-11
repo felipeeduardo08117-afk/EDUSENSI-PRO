@@ -774,8 +774,6 @@ public class MapeadorOverlay {
         }));
         paginaAjustes.addView(texto("Suspenso: o mouse gira a câmera a partir do Vista.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
-        paginaAjustes.addView(linhaNum("Sensibilidade X (%)", 10, 400, 5, 0, numPref("vista_sensx", 100), null));
-        paginaAjustes.addView(linhaNum("Sensibilidade Y (%)", 10, 400, 5, 0, numPref("vista_sensy", 100), null));
         paginaAjustes.addView(linhaNum("Tamanho do contador de FPS", 10, 48, 1, 0, numPref("fps_tamanho", 14), null));
         paginaAjustes.addView(texto("O tamanho do contador é aplicado ao tocar em Salvar (se ele estiver ligado).",
                 11, 0xFF8A8A99, Typeface.NORMAL));
