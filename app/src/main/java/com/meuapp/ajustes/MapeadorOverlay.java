@@ -180,18 +180,7 @@ public class MapeadorOverlay {
         janelas.addView(menuRaiz, menuPar);
         aplicarVisual();
 
-        // Seta do mouse: janela própria que segue o mouse conectado (lido pelo Shizuku)
-        seta = new MouseSeta(servico);
-        setaPar = parametros(tamanhoSetaPx(), tamanhoSetaPx(), BASE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-        setaPar.gravity = Gravity.TOP | Gravity.START;
-        setaX = telaLarg / 2f;
-        setaY = telaAlt / 2f;
-        setaPar.x = (int) setaX;
-        setaPar.y = (int) setaY;
-        janelas.addView(seta, setaPar);
-        seta.setVisibility(setaVisivel() ? View.VISIBLE : View.GONE);
-        modoCamera = false;
-        recarregarSeta();
+        modoCamera = false;   // sem seta virtual: o mouse real é usado; o leitor só move a câmera no modo suspenso
         iniciarMouse();
     }
 
@@ -232,7 +221,7 @@ public class MapeadorOverlay {
 
     // Lê os movimentos do mouse com "getevent" (Shizuku) e move a seta na tela
     private void iniciarMouse() {
-        if (!prefs.getBoolean("seta_mouse", true) || leitorMouse != null || seta == null) return;
+        if (leitorMouse != null) return;
         lendoMouse = true;
         leitorMouse = new Thread(() -> {
             try {
@@ -763,32 +752,12 @@ public class MapeadorOverlay {
                 11, 0xFF8A8A99, Typeface.NORMAL));
         esconderTile = tile("Esconder ícone com tecla", subEsconder(), this::capturarTeclaEsconder);
         paginaAjustes.addView(esconderTile);
-        paginaAjustes.addView(novaLinhaCores());
-        paginaAjustes.addView(linhaNum("Tamanho do ponteiro (dp)", 12, 80, 1, 0, numPref("seta_tam", 26),
-                m -> aplicarTamanhoSeta()));
-        paginaAjustes.addView(linhaNum("Velocidade da seta (%)", 30, 300, 5, 0, numPref("seta_vel", 100), null));
-        paginaAjustes.addView(tile("Importar seta","Escolha um PNG de skin (seta de mouse) para usar no lugar da padrão",
-                this::importarSeta));
-        paginaAjustes.addView(tile("Usar seta padrão", "Volta para a seta desenhada", () -> {
-            prefs.edit().putBoolean("seta_skin_ativa", false).apply();
-            recarregarSeta();
-            toast("Seta padrão em uso.");
-        }));
-        setaTile = tile("Seta do mouse", textoSeta(), this::alternarSeta);
-        paginaAjustes.addView(setaTile);
         suspenderTile = tile("Tecla para suspender", subSuspender(), this::capturarSuspensao);
         paginaAjustes.addView(suspenderTile);
-        paginaAjustes.addView(texto("Suspenso: a seta fica presa no Vista e o mouse gira a câmera.",
+        paginaAjustes.addView(texto("Suspenso: o mouse gira a câmera a partir do Vista.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
         paginaAjustes.addView(linhaNum("Sensibilidade X (%)", 10, 400, 5, 0, numPref("vista_sensx", 100), null));
         paginaAjustes.addView(linhaNum("Sensibilidade Y (%)", 10, 400, 5, 0, numPref("vista_sensy", 100), null));
-        setaModoTile = tile("Modo da seta", textoModoSeta(), () -> {
-            boolean banda = !"real".equals(prefs.getString("seta_modo", "virtual"));
-            prefs.edit().putString("seta_modo", banda ? "real" : "virtual").apply();
-            if (seta != null) seta.setVisibility(setaVisivel() ? View.VISIBLE : View.GONE);
-            ((TextView) setaModoTile.getChildAt(1)).setText(textoModoSeta());
-        });
-        paginaAjustes.addView(setaModoTile);
         paginaAjustes.addView(linhaNum("Tamanho do contador de FPS", 10, 48, 1, 0, numPref("fps_tamanho", 14), null));
         paginaAjustes.addView(texto("O tamanho do contador é aplicado ao tocar em Salvar (se ele estiver ligado).",
                 11, 0xFF8A8A99, Typeface.NORMAL));
