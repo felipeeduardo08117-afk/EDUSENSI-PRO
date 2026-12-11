@@ -74,6 +74,7 @@ public class MapeadorService extends AccessibilityService {
         boolean solto;
         long restanteMs;    // toque curto: tempo que ainda falta em ms (0 = sem limite, tecla segurada)
         boolean esperando;  // joystick: primeiro pedaço parado no centro
+        boolean iniciado;   // tecla segurada: o dedo já foi apertado (fica apertado até soltar)
         float alvoX, alvoY;
 
         // último ponto que o sistema confirmou (onde o jogo sabe que o dedo está)
@@ -365,28 +366,48 @@ public class MapeadorService extends AccessibilityService {
             adiarTick(5);
             return;
         }
-        long pedaco = enviarPasso();
-        if (motorContinuo() && pedaco > 0 && !dedos.isEmpty()) adiarTick(pedaco);
+        boolean precisa = enviarPasso();
+        if (precisa && motorContinuo() && !dedos.isEmpty()) adiarTick(DUR);
     }
 
-    // Monta e envia um pedaço com todos os dedos. Devolve a duração do pedaço (0 = nada enviado).
-    private long enviarPasso() {
-        if (dedos.isEmpty()) return 0;
-
-        // Todos os dedos do pedaço têm o mesmo tamanho. Se só há teclas seguradas paradas,
-        // o pedaço é maior (menos cortes); se algum dedo se mexe ou é toque curto, usa DUR.
-        boolean mexe = false, temTap = false;
-        for (Dedo d : dedos.values()) {
-            if (d.restanteMs > 0) temTap = true;
-            if (d.esperando || d.x != d.px || d.y != d.py) mexe = true;
-        }
-        final long pedaco = (mexe || temTap) ? DUR : PEDACO_PARADO;
+    // Monta e envia um gesto com os dedos que precisam de traço agora.
+    // Tecla segurada parada NÃO recebe pedaços: o dedo fica apertado (um toque que começa e
+    // só é soltado quando a tecla é solta), como um dedo de verdade. Toque curto e movimento usam DUR.
+    // Devolve true se ainda há algo a enviar (toque em andamento ou dedo com movimento pendente).
+    private boolean enviarPasso() {
+        if (dedos.isEmpty()) return false;
 
         GestureDescription.Builder b = new GestureDescription.Builder();
         List<Integer> fim = new ArrayList<>();
-        final HashMap<Integer, float[]> ate = new HashMap<>();   // ponto final de cada dedo neste pedaço
+        final HashMap<Integer, float[]> ate = new HashMap<>();   // ponto final de cada dedo neste gesto
+        boolean algum = false;
         for (Map.Entry<Integer, Dedo> e : dedos.entrySet()) {
             Dedo d = e.getValue();
+            boolean toque = d.restanteMs > 0;
+
+            // 1) primeiro contato de uma tecla segurada: aperta (sem soltar)
+            if (!toque && !d.iniciado) {
+                if (d.solto) {          // soltou antes de chegar a apertar: nada a enviar
+                    fim.add(e.getKey());
+                    continue;
+                }
+                Path p = new Path();
+                p.moveTo(d.px, d.py);
+                GestureDescription.StrokeDescription aperta = new GestureDescription.StrokeDescription(p, 0, 1, true);
+                b.addStroke(aperta);
+                d.ultimo = aperta;
+                d.iniciado = true;
+                if (d.esperando) {
+                    d.esperando = false;
+                    d.x = d.alvoX;
+                    d.y = d.alvoY;
+                }
+                ate.put(e.getKey(), new float[]{d.px, d.py});
+                algum = true;
+                continue;
+            }
+
+            // 2) dedo já apertado (ou toque curto): calcula onde ele deve estar agora
             float x = d.x, y = d.y;
             if (d.esperando) {
                 x = d.px;
@@ -397,27 +418,41 @@ public class MapeadorService extends AccessibilityService {
                     d.y = d.alvoY;
                 }
             }
-            if (d.restanteMs > 0) {
-                d.restanteMs -= pedaco;
+            if (toque && d.restanteMs > 0) {
+                d.restanteMs -= DUR;
                 if (d.restanteMs <= 0) d.solto = true;
             }
+            boolean parado = x == d.px && y == d.py;
+            // tecla segurada parada e ainda apertada: não precisa de nada agora
+            if (!toque && parado && !d.solto) continue;
+
             Path p = new Path();
             p.moveTo(d.px, d.py);
-            // dedo parado: deslocamento de 0,01 px (invisível), para o traço não ficar vazio sem tremer
-            if (x == d.px && y == d.py) x += 0.01f;
-            p.lineTo(x, y);
+            if (parado) {
+                // toque curto parado: deslocamento de 0,01 px (invisível). Soltar parado: toque sem movimento.
+                if (toque) {
+                    x += 0.01f;
+                    p.lineTo(x, y);
+                }
+            } else {
+                p.lineTo(x, y);
+            }
+            // pedaço de movimento ou toque: DUR; soltar parado: 1 ms
+            long dur = (toque || !parado) ? DUR : 1;
             boolean continua = !d.solto;
             GestureDescription.StrokeDescription parte = d.ultimo == null
-                    ? new GestureDescription.StrokeDescription(p, 0, pedaco, continua)
-                    : d.ultimo.continueStroke(p, 0, pedaco, continua);
+                    ? new GestureDescription.StrokeDescription(p, 0, dur, continua)
+                    : d.ultimo.continueStroke(p, 0, dur, continua);
             b.addStroke(parte);
             d.ultimo = parte;
             ate.put(e.getKey(), new float[]{x, y});
             d.px = x;
             d.py = y;
+            algum = true;
             if (d.solto) fim.add(e.getKey());
         }
         for (Integer k : fim) dedos.remove(k);
+        if (!algum) return !dedos.isEmpty() && temPendencia();
 
         final int ep = epoca;
         emVoo++;
@@ -442,7 +477,15 @@ public class MapeadorService extends AccessibilityService {
             emVoo--;
             if (ep == epoca) falhou();
         }
-        return pedaco;
+        return temPendencia();
+    }
+
+    // Ainda há toque em andamento ou dedo com movimento pendente?
+    private boolean temPendencia() {
+        for (Dedo d : dedos.values()) {
+            if (d.restanteMs > 0 || d.x != d.px || d.y != d.py || d.esperando) return true;
+        }
+        return false;
     }
 
     // Gesto terminou: os pontos enviados nele viraram os pontos confirmados de cada dedo
@@ -466,6 +509,7 @@ public class MapeadorService extends AccessibilityService {
     private void recomecar() {
         for (Dedo d : dedos.values()) {
             d.ultimo = null;
+            d.iniciado = false;   // o dedo levantou: uma tecla segurada aperta de novo do último ponto
             d.px = d.cfx;
             d.py = d.cfy;
         }
