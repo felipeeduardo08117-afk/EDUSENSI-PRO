@@ -1,5 +1,8 @@
 package com.meuapp.ajustes;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.res.ColorStateList;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -19,6 +22,9 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.SeekBar;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -98,6 +104,14 @@ public class MapeadorOverlay {
     private boolean mostrando = false;
     boolean aguardandoTecla = false;
     private int perfilAtivo = 1;
+    private static final String CODIGO_HUD = "ED1:";     // prefixo do código copiado/compartilhado
+    private boolean ocultos = false;                      // HUD escondido pela tecla
+    private boolean capturandoEsconder = false;
+    private int perfilDestino = 1;
+    private EditText campoColar;
+    private LinearLayout caixaColar;
+    private LinearLayout esconderTile;
+    private String capturandoJoy = null;                  // tecla de andar (joy_w/a/s/d) aguardando a próxima tecla
     private int teclaSel = NENHUM;      // bolinha de tecla aberta nas opções
     private int trocandoDe = NENHUM;    // tecla que está sendo trocada por outra
     private String alvoCaptura = null;  // preferência (ex.: "vista_seta") que recebe a próxima tecla
@@ -168,6 +182,15 @@ public class MapeadorOverlay {
 
     private void atualizarMenu() {
         janelas.updateViewLayout(menuRaiz, menuPar);
+    }
+
+    // Esconde ou mostra o HUD inteiro (tecla escolhida em Ajustes)
+    void alternarVisibilidade() {
+        if (camada == null || menuRaiz == null) return;
+        ocultos = !ocultos;
+        int v = ocultos ? View.INVISIBLE : View.VISIBLE;
+        camada.setVisibility(v);
+        menuRaiz.setVisibility(v);
     }
 
     // Arrastar a janela do menu; se não moveu, executa aoToque
@@ -264,6 +287,7 @@ public class MapeadorOverlay {
             menuPar.x = 0;
             menuPar.y = dp(8);
         } else {
+            fecharColar();
             // Volta o botão E para onde a central estava quando foi fechada (inclusive se você arrastou a central)
             int[] pos = new int[2];
             cartao.getLocationOnScreen(pos);
@@ -381,8 +405,35 @@ public class MapeadorOverlay {
             });
             perfilTiles[n - 1] = pt;
             paginaPerfil.addView(pt);
+
+            LinearLayout acoes = new LinearLayout(servico);
+            acoes.setOrientation(LinearLayout.HORIZONTAL);
+            acoes.addView(pilula("Copiar HUD", () -> copiarHud(numero)));
+            acoes.addView(pilula("Compartilhar", () -> compartilharHud(numero)));
+            acoes.addView(pilula("Colar HUD", () -> abrirColar(numero)));
+            paginaPerfil.addView(acoes);
         }
-        paginaPerfil.addView(texto("Toque para usar o perfil (se estiver vazio, salva o HUD atual nele). "
+
+        // Caixa para colar um código de HUD: abre o teclado para você colar
+        caixaColar = new LinearLayout(servico);
+        caixaColar.setOrientation(LinearLayout.VERTICAL);
+        caixaColar.setVisibility(View.GONE);
+        campoColar = new EditText(servico);
+        campoColar.setHint("Cole aqui o código do HUD (ED1:...)");
+        campoColar.setHintTextColor(0xFF8A8A99);
+        campoColar.setTextColor(Color.WHITE);
+        campoColar.setTextSize(13);
+        campoColar.setBackground(fundoTile());
+        campoColar.setPadding(dp(12), dp(10), dp(12), dp(10));
+        caixaColar.addView(campoColar);
+        LinearLayout botoesColar = new LinearLayout(servico);
+        botoesColar.setOrientation(LinearLayout.HORIZONTAL);
+        botoesColar.addView(pilula("Aplicar código", this::aplicarColar));
+        botoesColar.addView(pilula("Cancelar", this::fecharColar));
+        caixaColar.addView(botoesColar);
+        paginaPerfil.addView(caixaColar);
+
+        paginaPerfil.addView(texto("Toque para usar o perfil. Perfil vazio começa com o HUD em branco. "
                         + "Segure para sobrescrever com o HUD atual.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
 
@@ -395,6 +446,9 @@ public class MapeadorOverlay {
                 m -> aplicarVisual()));
         paginaAjustes.addView(texto("Com opacidade 0 o menu e as teclas ficam invisíveis.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
+        esconderTile = tile("Esconder ícone com tecla", subEsconder(), this::capturarTeclaEsconder);
+        paginaAjustes.addView(esconderTile);
+        paginaAjustes.addView(tile("Salvar", "Confirma os ajustes e volta ao menu", () -> mostrarPagina(paginaPrincipal)));
 
         return c;
     }
@@ -428,6 +482,7 @@ public class MapeadorOverlay {
         if (p == paginaPrincipal) atualizarTxtFps();
         if (p == paginaHud) setEdicao(true); // Editar HUD: já pode mover as bolinhas
         if (p == paginaPerfil) atualizarPerfis();
+        if (p != paginaPerfil) fecharColar();
         atualizarMenu();
     }
 
@@ -738,6 +793,34 @@ public class MapeadorOverlay {
     void tecla(int codigo) {
         aguardandoTecla = false;
 
+        if (capturandoJoy != null) {
+            String chave = capturandoJoy;
+            capturandoJoy = null;
+            String[] todas = {"joy_w", "joy_a", "joy_s", "joy_d"};
+            for (String outra : todas) {
+                if (!outra.equals(chave) && prefs.getInt(outra, -1) == codigo) {
+                    toast("A tecla " + nomeTecla(codigo) + " já é de outra direção.");
+                    montarJoy();
+                    reabrir(paginaJoy);
+                    return;
+                }
+            }
+            prefs.edit().putInt(chave, codigo).apply();
+            toast("Tecla salva: " + nomeTecla(codigo) + ".");
+            montarJoy();
+            reabrir(paginaJoy);
+            return;
+        }
+
+        if (capturandoEsconder) {
+            capturandoEsconder = false;
+            prefs.edit().putInt("tecla_esconder", codigo).apply();
+            if (esconderTile != null) ((TextView) esconderTile.getChildAt(1)).setText(subEsconder());
+            toast("Tecla para esconder o HUD: " + nomeTecla(codigo) + ".");
+            reabrir(paginaAjustes);
+            return;
+        }
+
         if (alvoCaptura != null) {
             prefs.edit().putInt(alvoCaptura, codigo).apply();
             alvoCaptura = null;
@@ -795,6 +878,16 @@ public class MapeadorOverlay {
         tipos.addView(chip("Segurar", c.modo.equals("hold"), () -> setModo("hold")));
         tipos.addView(chip("Macro", c.modo.equals("macro"), () -> setModo("macro")));
         conteudoConfig.addView(tipos);
+        if (!c.modo.equals("hold")) {
+            conteudoConfig.addView(tile("Adicionar toque ao soltar",
+                    c.aoSoltar ? "Ligado: o toque só funciona quando você soltar a tecla" : "Desligado", () -> {
+                MapeadorService.Config x = lerTecla(teclaSel);
+                if (x == null) return;
+                x.aoSoltar = !x.aoSoltar;
+                gravarTecla(teclaSel, x);
+                montarConfig();
+            }));
+        }
         conteudoConfig.addView(linhaNum("Atraso (ms)", 0, 1000, 1, 0, numTecla(0), null));
         conteudoConfig.addView(linhaNum("Duração do toque (ms)", 1, 500, 1, 0, numTecla(1), null));
         conteudoConfig.addView(linhaNum("Delay entre toques (ms)", 0, 1000, 1, 0, numTecla(2), null));
@@ -840,14 +933,61 @@ public class MapeadorOverlay {
 
     private void montarJoy() {
         conteudoJoy.removeAllViews();
-        conteudoJoy.addView(linhaNum("Tamanho (dp)", 20, 250, 1, 0, numJoy(), m -> redesenharBolhas()));
-        conteudoJoy.addView(texto("Use W A S D para andar. Com o joystick ligado, essas teclas não passam para o jogo.",
+
+        // Tamanho: barra (também dá para arrastar as 4 alças do próprio joystick)
+        conteudoJoy.addView(texto("Tamanho", 13, Color.WHITE, Typeface.BOLD));
+        final TextView valorJoy = texto(numJoy().ler() + " dp", 13, 0xFFFF1A1A, Typeface.BOLD);
+        valorJoy.setGravity(Gravity.END);
+        conteudoJoy.addView(valorJoy);
+        SeekBar barraJoy = new SeekBar(servico);
+        barraJoy.setMax(250 - 20);
+        barraJoy.setProgress(numJoy().ler() - 20);
+        barraJoy.setProgressTintList(ColorStateList.valueOf(0xFFFF1A1A));
+        barraJoy.setThumbTintList(ColorStateList.valueOf(0xFFFF1A1A));
+        barraJoy.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int pr, boolean usuario) {
+                if (!usuario) return;
+                numJoy().gravar(pr + 20);
+                valorJoy.setText((pr + 20) + " dp");
+                redesenharBolhas();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        conteudoJoy.addView(barraJoy);
+        conteudoJoy.addView(texto("Também dá para arrastar as 4 bolinhas vermelhas na borda do joystick (com o HUD em edição).",
                 11, 0xFF8A8A99, Typeface.NORMAL));
+
+        // Teclas de andar: podem ser trocadas
+        conteudoJoy.addView(texto("Teclas de andar", 13, Color.WHITE, Typeface.BOLD));
+        conteudoJoy.addView(teclaJoy("Cima", "joy_w", KeyEvent.KEYCODE_W));
+        conteudoJoy.addView(teclaJoy("Esquerda", "joy_a", KeyEvent.KEYCODE_A));
+        conteudoJoy.addView(teclaJoy("Baixo", "joy_s", KeyEvent.KEYCODE_S));
+        conteudoJoy.addView(teclaJoy("Direita", "joy_d", KeyEvent.KEYCODE_D));
+        conteudoJoy.addView(tile("Restaurar W A S D", "Volta as teclas padrão", () -> {
+            prefs.edit().remove("joy_w").remove("joy_a").remove("joy_s").remove("joy_d").apply();
+            montarJoy();
+        }));
+        conteudoJoy.addView(texto("Com o joystick ligado, essas teclas não passam para o jogo.",
+                11, 0xFF8A8A99, Typeface.NORMAL));
+
         conteudoJoy.addView(tile("Apagar joystick", "Remove o joystick da tela", () -> {
             prefs.edit().remove("joy").apply();
             redesenharBolhas();
             mostrarPagina(paginaHud);
         }));
+    }
+
+    private LinearLayout teclaJoy(final String nome, final String chave, final int padrao) {
+        int k = prefs.getInt(chave, padrao);
+        return tile(nome, nomeTecla(k) + " (toque para trocar)", () -> {
+            capturandoJoy = chave;
+            alvoCaptura = null;
+            trocandoDe = NENHUM;
+            aguardandoTecla = true;
+            abrirCartao(false);
+            toast("Aperte a nova tecla para " + nome.toLowerCase(Locale.ROOT) + ".");
+        });
     }
 
     // ---------- Vista ----------
@@ -1050,6 +1190,8 @@ public class MapeadorOverlay {
         private float x0, y0;
         private int m0x, m0y;
         private boolean moveu;
+        private boolean redimensionando;
+        private float cxS, cyS;   // centro do joystick na tela durante o redimensionamento
 
         ToqueBolha(int id) {
             this.id = id;
@@ -1066,8 +1208,23 @@ public class MapeadorOverlay {
                     m0x = lp.leftMargin;
                     m0y = lp.topMargin;
                     moveu = false;
+                    // Joystick: tocar numa das 4 alças da borda muda o tamanho (o centro fica parado)
+                    redimensionando = id == JOY && pertoDaAlca(v, e);
+                    if (redimensionando) {
+                        cxS = lp.leftMargin + lp.width / 2f;
+                        cyS = lp.topMargin + lp.height / 2f;
+                    }
                     return true;
                 case MotionEvent.ACTION_MOVE:
+                    if (redimensionando) {
+                        float d = (float) Math.hypot(e.getRawX() - cxS, e.getRawY() - cyS);
+                        float raio = Math.max(20 * densidade, Math.min(250 * densidade, d + densidade));
+                        lp.width = lp.height = (int) (raio * 2);
+                        lp.leftMargin = (int) (cxS - raio);
+                        lp.topMargin = (int) (cyS - raio);
+                        v.setLayoutParams(lp);
+                        return true;
+                    }
                     float dx = e.getRawX() - x0, dy = e.getRawY() - y0;
                     if (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6)) moveu = true;
                     if (moveu) {
@@ -1078,6 +1235,12 @@ public class MapeadorOverlay {
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
+                    if (redimensionando) {
+                        redimensionando = false;
+                        salvarPosicao(JOY, (int) cxS, (int) cyS, lp.width / 2);
+                        redesenharBolhas();
+                        return true;
+                    }
                     esconderGuia();
                     if (moveu) {
                         int metade = lp.width / 2;
@@ -1094,7 +1257,18 @@ public class MapeadorOverlay {
                     }
                     return true;
                 case MotionEvent.ACTION_CANCEL:
+                    redimensionando = false;
                     return true;
+            }
+            return false;
+        }
+
+        // Perto de uma das 4 alças (N, S, L, O) do anel do joystick
+        private boolean pertoDaAlca(View v, MotionEvent e) {
+            float c = v.getWidth() / 2f, r = v.getWidth() / 2f - densidade, alcance = densidade * 26;
+            float[][] alcas = {{c, c - r}, {c, c + r}, {c - r, c}, {c + r, c}};
+            for (float[] a : alcas) {
+                if (Math.hypot(e.getX() - a[0], e.getY() - a[1]) <= alcance) return true;
             }
             return false;
         }
@@ -1140,7 +1314,7 @@ public class MapeadorOverlay {
 
     // O que entra no perfil: teclas, joystick e vista (não entram as opções globais de tela)
     private static boolean ehChaveHud(String k) {
-        return k.startsWith(MapeadorService.PREFIXO) || k.equals("joy") || k.startsWith("vista");
+        return k.startsWith(MapeadorService.PREFIXO) || k.equals("joy") || k.startsWith("joy_") || k.startsWith("vista");
     }
 
     private String chaveSlot(int n) {
@@ -1153,14 +1327,29 @@ public class MapeadorOverlay {
 
     // Toque no perfil: usa o perfil. Se estiver vazio, salva o HUD atual nele.
     private void selecionarSlot(int n) {
+        if (n != perfilAtivo) guardarAtivo();
         if (prefs.getString(chaveSlot(n), null) == null) {
-            salvarSlot(n);
+            // Perfil vazio: começa com o HUD em branco, sem copiar o que estava na tela
+            aplicarDados("");
+            perfilAtivo = n;
+            prefs.edit().putInt("perfil_ativo_" + pacote, n).apply();
+            redesenharBolhas();
+            toast("Perfil " + n + " vazio. Monte o HUD e toque em Salvar.");
+            atualizarPerfis();
         } else {
             carregarSlot(n);
         }
     }
 
-    private void salvarSlot(int n) {
+    // Antes de trocar de perfil, guarda o que foi montado no perfil em uso (não perde a edição)
+    private void guardarAtivo() {
+        String atual = serializarHud();
+        if (!atual.isEmpty() || prefs.getString(chaveSlot(perfilAtivo), null) != null) {
+            prefs.edit().putString(chaveSlot(perfilAtivo), atual).apply();
+        }
+    }
+
+    private String serializarHud() {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
             if (!ehChaveHud(e.getKey())) continue;
@@ -1168,10 +1357,131 @@ public class MapeadorOverlay {
             if (v instanceof Integer) sb.append(e.getKey()).append("=i:").append(v).append("\n");
             else sb.append(e.getKey()).append("=").append(v).append("\n");
         }
-        prefs.edit().putString(chaveSlot(n), sb.toString()).putInt("perfil_ativo_" + pacote, n).apply();
+        return sb.toString();
+    }
+
+    private void salvarSlot(int n) {
+        prefs.edit().putString(chaveSlot(n), serializarHud()).putInt("perfil_ativo_" + pacote, n).apply();
         perfilAtivo = n;
         toast("Perfil " + n + " salvo e em uso.");
         atualizarPerfis();
+    }
+
+    // ---------- Copiar, compartilhar e colar HUD ----------
+
+    // Código do perfil: o HUD em uso (com as mudanças não salvas) se for o perfil ativo
+    private String codigoDoPerfil(int n) {
+        String dados = n == perfilAtivo ? serializarHud() : prefs.getString(chaveSlot(n), null);
+        if (dados == null) return null;
+        return CODIGO_HUD + android.util.Base64.encodeToString(
+                dados.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+    }
+
+    private void copiarHud(int n) {
+        String codigo = codigoDoPerfil(n);
+        if (codigo == null) {
+            toast("Perfil " + n + " está vazio. Nada para copiar.");
+            return;
+        }
+        ClipboardManager cb = (ClipboardManager) servico.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cb != null) cb.setPrimaryClip(ClipData.newPlainText("HUD Perfil " + n, codigo));
+        toast("Código do Perfil " + n + " copiado.");
+    }
+
+    private void compartilharHud(int n) {
+        String codigo = codigoDoPerfil(n);
+        if (codigo == null) {
+            toast("Perfil " + n + " está vazio. Nada para compartilhar.");
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TEXT, codigo);
+        Intent escolha = Intent.createChooser(i, "Compartilhar HUD");
+        escolha.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        servico.startActivity(escolha);
+    }
+
+    private void abrirColar(int n) {
+        perfilDestino = n;
+        campoColar.setText("");
+        caixaColar.setVisibility(View.VISIBLE);
+        // A janela do menu só aceita teclado enquanto você cola; ao sair, volta a não pegar o foco do jogo
+        menuPar.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        menuPar.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE;
+        atualizarMenu();
+        campoColar.requestFocus();
+        campoColar.postDelayed(() -> {
+            InputMethodManager imm = (InputMethodManager) servico.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(campoColar, InputMethodManager.SHOW_IMPLICIT);
+        }, 250);
+    }
+
+    private void fecharColar() {
+        if (caixaColar == null || caixaColar.getVisibility() != View.VISIBLE) return;
+        InputMethodManager imm = (InputMethodManager) servico.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(campoColar.getWindowToken(), 0);
+        campoColar.clearFocus();
+        caixaColar.setVisibility(View.GONE);
+        menuPar.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        menuPar.softInputMode = 0;
+        atualizarMenu();
+    }
+
+    private void aplicarColar() {
+        String s = campoColar.getText().toString().trim();
+        if (!s.startsWith(CODIGO_HUD)) {
+            toast("Código inválido. Ele começa com " + CODIGO_HUD);
+            return;
+        }
+        String dados;
+        try {
+            dados = new String(android.util.Base64.decode(s.substring(CODIGO_HUD.length()), android.util.Base64.DEFAULT),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException erro) {
+            toast("Código inválido.");
+            return;
+        }
+        int n = perfilDestino;
+        prefs.edit().putString(chaveSlot(n), dados).apply();
+        if (n == perfilAtivo) {
+            aplicarDados(dados);
+            redesenharBolhas();
+        }
+        fecharColar();
+        toast("HUD colado no Perfil " + n + ".");
+        atualizarPerfis();
+    }
+
+    private TextView pilula(String s, Runnable acao) {
+        TextView t = texto(s, 12, Color.WHITE, Typeface.BOLD);
+        t.setGravity(Gravity.CENTER);
+        GradientDrawable g = fundoTile();
+        g.setColor(0xFF2A2A3A);
+        t.setBackground(g);
+        t.setPadding(dp(4), dp(9), dp(4), dp(9));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp.setMargins(dp(3), dp(2), dp(3), dp(6));
+        t.setLayoutParams(lp);
+        t.setOnClickListener(v -> acao.run());
+        efeitoToque(t);
+        return t;
+    }
+
+    // ---------- Tecla que esconde o HUD ----------
+
+    private String subEsconder() {
+        int k = prefs.getInt("tecla_esconder", -1);
+        return k < 0 ? "Selecionar tecla" : "Tecla: " + nomeTecla(k) + " (toque para trocar)";
+    }
+
+    private void capturarTeclaEsconder() {
+        capturandoEsconder = true;
+        alvoCaptura = null;
+        trocandoDe = NENHUM;
+        aguardandoTecla = true;
+        abrirCartao(false);
+        toast("Aperte a tecla que esconde e mostra o HUD.");
     }
 
     private void carregarSlot(int n) {
