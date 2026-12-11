@@ -856,6 +856,7 @@ public class MapeadorOverlay {
     private void redesenharBolhas() {
         if (camada == null) return;
         camada.removeAllViews();
+        guia = null;
         float alpha = prefs.getInt("op_botoes", 90) / 100f;
         int tam = dp(prefs.getInt("tam_teclas", 52));
 
@@ -889,37 +890,95 @@ public class MapeadorOverlay {
         g.setStroke(dp(2), borda);
         t.setBackground(g);
         t.setAlpha(alpha);
-        t.setOnTouchListener(new ToqueBolha(id));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(tam, tam);
         lp.leftMargin = (int) cx - tam / 2;
         lp.topMargin = (int) cy - tam / 2;
-        camada.addView(t, lp);
         if (id == JOY) {
-            // Cruz no centro do joystick: marca exatamente o ponto de repouso do dedo
-            Cruz cruz = new Cruz(camada.getContext());
-            cruz.setOnTouchListener(new ToqueBolha(id));
-            FrameLayout.LayoutParams lpCruz = new FrameLayout.LayoutParams(tam, tam);
-            lpCruz.leftMargin = lp.leftMargin;
-            lpCruz.topMargin = lp.topMargin;
-            camada.addView(cruz, lpCruz);
+            // Joystick: uma view só desenha anel, trajeto do analógico e cruz, então tudo se move junto
+            JoyView joy = new JoyView(camada.getContext());
+            joy.setAlpha(alpha);
+            joy.setOnTouchListener(new ToqueBolha(id));
+            camada.addView(joy, lp);
+        } else {
+            t.setOnTouchListener(new ToqueBolha(id));
+            camada.addView(t, lp);
         }
     }
 
-    // Desenho da cruz (centro do joystick); só aparece no joystick
-    private class Cruz extends View {
+    // Linhas de centro que aparecem enquanto você arrasta uma bolinha (ajudam a alinhar)
+    private View guia;
+
+    private void mostrarGuia(float cx, float cy) {
+        if (camada == null) return;
+        if (guia == null) {
+            guia = new GuiaView(camada.getContext());
+            camada.addView(guia, 0, new FrameLayout.LayoutParams(-1, -1));
+        }
+        ((GuiaView) guia).cx = cx;
+        ((GuiaView) guia).cy = cy;
+        guia.invalidate();
+    }
+
+    private void esconderGuia() {
+        if (guia != null && camada != null) camada.removeView(guia);
+        guia = null;
+    }
+
+    private class GuiaView extends View {
+        float cx, cy;
         private final Paint pincel = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        Cruz(Context c) {
+        GuiaView(Context c) {
             super(c);
-            pincel.setColor(0xCCFFFFFF);
-            pincel.setStrokeWidth(densidade * 1.5f);
+            pincel.setColor(0x996C7BFF);
+            pincel.setStrokeWidth(densidade);
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = getWidth() / 2f;
+            canvas.drawLine(0, cy, getWidth(), cy, pincel);
+            canvas.drawLine(cx, 0, cx, getHeight(), pincel);
+        }
+    }
+
+    // Desenho do joystick: anel externo (área de controle), círculo do trajeto do analógico e cruz no centro
+    private class JoyView extends View {
+        private final Paint pincel = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        JoyView(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float r = getWidth() / 2f - densidade;
+            // área do joystick
+            pincel.setStyle(Paint.Style.FILL);
+            pincel.setColor(0x33FF1A1A);
+            canvas.drawCircle(cx, cy, r, pincel);
+            pincel.setStyle(Paint.Style.STROKE);
+            pincel.setStrokeWidth(densidade * 2f);
+            pincel.setColor(0xCCFF1A1A);
+            canvas.drawCircle(cx, cy, r, pincel);
+            // trajeto do analógico (até onde o dedo vai)
+            pincel.setStrokeWidth(densidade);
+            pincel.setColor(0x66FFFFFF);
+            canvas.drawCircle(cx, cy, r * 0.8f, pincel);
+            // cruz no centro
+            pincel.setStrokeWidth(densidade * 1.5f);
+            pincel.setColor(0xCCFFFFFF);
             canvas.drawLine(cx - r * 0.5f, cy, cx + r * 0.5f, cy, pincel);
             canvas.drawLine(cx, cy - r * 0.5f, cx, cy + r * 0.5f, pincel);
+            // 4 pontos nas bordas do anel (como na referência)
+            pincel.setStyle(Paint.Style.FILL);
+            pincel.setColor(0xCC4D6BFF);
+            float ponto = densidade * 4f;
+            canvas.drawCircle(cx, cy - r, ponto, pincel);
+            canvas.drawCircle(cx, cy + r, ponto, pincel);
+            canvas.drawCircle(cx - r, cy, ponto, pincel);
+            canvas.drawCircle(cx + r, cy, ponto, pincel);
+            pincel.setColor(0xCCFFFFFF);
             canvas.drawCircle(cx, cy, densidade * 2.5f, pincel);
         }
     }
@@ -954,9 +1013,11 @@ public class MapeadorOverlay {
                         lp.leftMargin = m0x + (int) dx;
                         lp.topMargin = m0y + (int) dy;
                         v.setLayoutParams(lp);
+                        mostrarGuia(lp.leftMargin + lp.width / 2f, lp.topMargin + lp.height / 2f);
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
+                    esconderGuia();
                     if (moveu) {
                         int metade = lp.width / 2;
                         salvarPosicao(id, lp.leftMargin + metade, lp.topMargin + metade, metade);
