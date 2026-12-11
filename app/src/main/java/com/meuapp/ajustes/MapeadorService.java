@@ -54,7 +54,7 @@ public class MapeadorService extends AccessibilityService {
     // Um dedo na tela: começa em (px,py), vai até (x,y). Solto = último pedaço.
     static class Dedo {
         float x, y, px, py;
-        long duracao = 60;                              // só usado no primeiro pedaço de toque curto
+        long duracao = 1000;                            // só usado no primeiro pedaço de toque curto
         GestureDescription.StrokeDescription ultimo;
         boolean solto;
         int segRestantes;   // toque curto: quantos pedaços de DUR faltam (0 = sem limite)
@@ -81,7 +81,7 @@ public class MapeadorService extends AccessibilityService {
     static class Config {
         String modo = "tap";
         float x, y;
-        long atraso, duracao = 60, depois;
+        long atraso, duracao = 1000, depois;
         boolean repetir;
         long intervalo = 100;
         boolean aoSoltar;   // toque só quando a tecla é solta (não vale para Segurar)
