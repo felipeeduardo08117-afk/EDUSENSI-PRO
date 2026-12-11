@@ -72,6 +72,7 @@ public class MapeadorOverlay {
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_GRAVE};
         for (int c : extra) TECLAS.add(c);
+        for (int c = MapeadorService.MOUSE_1; c <= MapeadorService.MOUSE_5; c++) TECLAS.add(c);
     }
 
     // Valor editável. Para casas = 1, o valor guardado é em décimos (15 = 1,5).
@@ -237,13 +238,15 @@ public class MapeadorOverlay {
                         else if (linha.contains("REL_WHEEL") || linha.contains("REL_HWHEEL")) {
                             if (valorHex(linha) != 0) {
                                 final String n = linha.contains("REL_HWHEEL") ? "REL_HWHEEL" : "REL_WHEEL";
-                                tela.post(() -> botaoMouseRecebido(n));
+                                tela.post(() -> botaoMouseRecebido(n, true));
                             }
                         }
-                    } else if (linha.contains("EV_KEY") && linha.contains("BTN_") && linha.trim().endsWith("DOWN")) {
+                    } else if (linha.contains("EV_KEY") && linha.contains("BTN_")
+                            && (linha.trim().endsWith("DOWN") || linha.trim().endsWith("UP"))) {
                         // só botões do mouse (teclas do teclado chegam pelo onKeyEvent do serviço)
                         final String n = nomeBotao(linha);
-                        if (!n.isEmpty()) tela.post(() -> botaoMouseRecebido(n));
+                        final boolean baixo = linha.trim().endsWith("DOWN");
+                        if (!n.isEmpty()) tela.post(() -> botaoMouseRecebido(n, baixo));
                     } else if (linha.contains("SYN_REPORT") && (dx != 0 || dy != 0)) {
                         final int mx = dx, my = dy;
                         dx = 0;
@@ -272,8 +275,9 @@ public class MapeadorOverlay {
     }
 
     // Botão/rolagem do mouse: ou está sendo escolhido para suspender, ou suspende o Vista
-    private void botaoMouseRecebido(String nome) {
+    private void botaoMouseRecebido(String nome, boolean baixo) {
         if (capturandoSuspensao) {
+            if (!baixo) return;
             capturandoSuspensao = false;
             aguardandoTecla = false;
             prefs.edit().putString("suspender_mouse", nome).remove("suspender_tecla").apply();
@@ -282,7 +286,15 @@ public class MapeadorOverlay {
             reabrir(paginaAjustes);
             return;
         }
-        if (servico != null) servico.botaoMouse(nome);
+        // escolhendo uma tecla no gabarito/HUD: o botão do mouse vira a tecla (com nome, ex.: "Mouse L")
+        if (aguardandoTecla && baixo) {
+            int codigo = MapeadorService.codigoDoBotao(nome);
+            if (codigo >= 0) {
+                tecla(codigo);
+                return;
+            }
+        }
+        if (servico != null) servico.mouseBotao(nome, baixo);
     }
 
     private String subSuspender() {
@@ -1024,6 +1036,9 @@ public class MapeadorOverlay {
     }
 
     private String nomeTecla(int codigo) {
+        if (codigo >= MapeadorService.MOUSE_1 && codigo <= MapeadorService.MOUSE_5) {
+            return MapeadorService.nomeDoBotao(codigo);
+        }
         String n = KeyEvent.keyCodeToString(codigo).replace("KEYCODE_", "");
         return n.replace("SHIFT_LEFT", "SHIFT").replace("CTRL_LEFT", "CTRL").replace("ALT_LEFT", "ALT")
                 .replace("CAPS_LOCK", "CAPS").replace("DPAD_", "").replace("ESCAPE", "ESC")
@@ -1215,7 +1230,7 @@ public class MapeadorOverlay {
             }));
         }
         conteudoConfig.addView(linhaNum("Atraso (ms)", 0, 1000, 1, 0, numTecla(0), null));
-        conteudoConfig.addView(linhaNum("Duração do toque (ms)", 500, 5000, 500, 0, numTecla(1), null));
+        conteudoConfig.addView(linhaNum("Duração do toque (ms)", 1, 5000, 1, 0, numTecla(1), null));
         conteudoConfig.addView(linhaNum("Delay entre toques (ms)", 0, 1000, 1, 0, numTecla(2), null));
         if (c.modo.equals("macro")) {
             conteudoConfig.addView(tile("Repetir enquanto segura", c.repetir ? "Ligado" : "Desligado", () -> {
