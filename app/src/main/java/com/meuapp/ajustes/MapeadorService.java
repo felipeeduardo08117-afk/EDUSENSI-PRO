@@ -430,7 +430,8 @@ public class MapeadorService extends AccessibilityService {
             boolean parado = x == d.px && y == d.py;
             // tecla segurada parada e ainda apertada: não precisa de nada agora
             if (!toque && parado && !d.solto) {
-                // tecla segurada parada: continua apertada neste gesto (se não for incluída, o sistema solta o dedo)
+                // tecla segurada parada: entra neste gesto como continuação. Sem isso, o gesto de outra tecla
+                // (ex.: pular) faz o sistema cancelar o dedo do analógico.
                 Path fica = new Path();
                 fica.moveTo(d.px + origemX, d.py + origemY);
                 GestureDescription.StrokeDescription continuacao = d.ultimo.continueStroke(fica, 0, 1, true);
