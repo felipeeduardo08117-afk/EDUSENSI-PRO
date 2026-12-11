@@ -252,7 +252,7 @@ public class MainActivity extends Activity {
         paginas.setPadding(0, 0, 0, 80);
         scroll.addView(paginas);
 
-        String[] nomes = {"Tela", "Mobilador", "Processos", "Turbo"};
+        String[] nomes = {"Tela", "Desempenho", "Processos", "Turbo"};
         LinearLayout[] pagina = new LinearLayout[nomes.length];
         Button[] aba = new Button[nomes.length];
         float densidadeAba = getResources().getDisplayMetrics().density;
@@ -284,12 +284,25 @@ public class MainActivity extends Activity {
         cartao(pagina[0], "Largura mínima");
         TextView subL = texto("Mesmo número de Opções do desenvolvedor", 12);
         subL.setTextColor(0xFF8A8A99);
+        // Linha compacta: atual → novo (no lugar dos dois blocos grandes)
         LinearLayout pares = linha();
+        pares.setGravity(Gravity.CENTER_VERTICAL);
         raiz.addView(pares);
         larguraAtual = new TextView(this);
         novoValor = new TextView(this);
-        pares.addView(ladrilho("ATUAL", larguraAtual, DESTAQUE), ladrilhoParams());
-        pares.addView(ladrilho("NOVO", novoValor, Color.WHITE), ladrilhoParams());
+        larguraAtual.setTextSize(18);
+        novoValor.setTextSize(18);
+        larguraAtual.setTextColor(DESTAQUE);
+        novoValor.setTextColor(Color.WHITE);
+        larguraAtual.setTypeface(null, android.graphics.Typeface.BOLD);
+        novoValor.setTypeface(null, android.graphics.Typeface.BOLD);
+        TextView seta = new TextView(this);
+        seta.setText("  →  ");
+        seta.setTextSize(16);
+        seta.setTextColor(0xFF8A8A99);
+        pares.addView(larguraAtual);
+        pares.addView(seta);
+        pares.addView(novoValor);
 
         LinearLayout passo = linha();
         passo.setGravity(Gravity.CENTER_VERTICAL);
@@ -509,7 +522,7 @@ public class MainActivity extends Activity {
                 "for p in $(pm list packages -3 | cut -d: -f2); do pm unsuspend $p >/dev/null; done; echo Apps reativados"));
 
         cartao(pagina[3], "Máximo desempenho");
-        texto("Na aba Mobilador, toque no jogo e escolha Turbo. Ele libera o limite de 60 FPS do Android 15+ e usa a taxa da aba Tela (padrão 120 Hz; Auto não mexe).", 12);
+        texto("Na aba Desempenho, toque no jogo e escolha Turbo. Ele libera o limite de 60 FPS do Android 15+ e usa a taxa da aba Tela (padrão 120 Hz; Auto não mexe).", 12);
         botao("Compilar meus jogos (demora, faça 1 vez)", this::compilarJogos);
 
         cartao(paginas, "Resultado dos comandos");
