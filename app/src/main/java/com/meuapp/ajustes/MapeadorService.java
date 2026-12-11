@@ -34,7 +34,7 @@ public class MapeadorService extends AccessibilityService {
     static MapeadorService ativo;
     static float origemX = 0, origemY = 0;
 
-    private static final int DUR = 1;                    // segmento de 1ms (crucial para segurar sem cancelar)
+    private static final int DUR = 1;                    // segmento de 1ms (evita cancelamento de gestos longos)
     private static final int ID_TOQUE_INICIO = 1000000;
 
     static final int MOUSE_1 = 90001, MOUSE_5 = 90005;
@@ -367,7 +367,7 @@ public class MapeadorService extends AccessibilityService {
                 p.moveTo(d.px + origemX, d.py + origemY);
                 GestureDescription.StrokeDescription aperta = new GestureDescription.StrokeDescription(p, 0, 1, true);
                 b.addStroke(aperta);
-                d.ultimo = aperte;
+                d.ultimo = aperta;
                 d.iniciado = true;
                 if (d.esperando) {
                     d.esperando = false;
@@ -445,7 +445,7 @@ public class MapeadorService extends AccessibilityService {
         if (!enviado) {
             emVoo--;
             if (ep == epoca) falhou();
-            return true; // tenta novamente no próximo tick
+            return true;
         }
         return temPendencia();
     }
@@ -486,7 +486,7 @@ public class MapeadorService extends AccessibilityService {
         if (!motorContinuo() && !dedos.isEmpty()) agendarTick();
     }
 
-    // ---------- Overlay e ciclo de vida (igual ao anterior) ----------
+    // ---------- Overlay e ciclo de vida ----------
     public void abrirOverlay(String pacote) {
         pacoteAberto = pacote;
         handler.post(() -> {
@@ -505,7 +505,6 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    // Vista (igual ao anterior)
     private static final int ID_VISTA_BASE = 3000000;
     private int idVista = ID_VISTA_BASE;
     private boolean vistaEmCurso = false;
