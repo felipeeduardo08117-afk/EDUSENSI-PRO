@@ -165,6 +165,13 @@ public class MapeadorOverlay {
         camadaPar.gravity = Gravity.TOP | Gravity.START;
         janelas.addView(camada, camadaPar);
         redesenharBolhas();
+        // mede onde a janela começa na tela (para o toque cair no mesmo lugar do desenho)
+        camada.post(() -> {
+            int[] onde = new int[2];
+            camada.getLocationOnScreen(onde);
+            MapeadorService.origemX = onde[0];
+            MapeadorService.origemY = onde[1];
+        });
 
         menuRaiz = new LinearLayout(servico);
         menuRaiz.setOrientation(LinearLayout.VERTICAL);
