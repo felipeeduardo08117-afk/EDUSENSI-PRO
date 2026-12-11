@@ -1215,7 +1215,7 @@ public class MapeadorOverlay {
             }));
         }
         conteudoConfig.addView(linhaNum("Atraso (ms)", 0, 1000, 1, 0, numTecla(0), null));
-        conteudoConfig.addView(linhaNum("Duração do toque (ms)", 1, 500, 1, 0, numTecla(1), null));
+        conteudoConfig.addView(linhaNum("Duração do toque (ms)", 500, 5000, 500, 0, numTecla(1), null));
         conteudoConfig.addView(linhaNum("Delay entre toques (ms)", 0, 1000, 1, 0, numTecla(2), null));
         if (c.modo.equals("macro")) {
             conteudoConfig.addView(tile("Repetir enquanto segura", c.repetir ? "Ligado" : "Desligado", () -> {
@@ -1330,25 +1330,12 @@ public class MapeadorOverlay {
 
     private void montarVista() {
         conteudoVista.removeAllViews();
-        conteudoVista.addView(texto("Sensibilidade e teclas ficam salvas no perfil. O movimento da vista "
-                        + "ainda não está ligado nesta versão.",
+        conteudoVista.addView(texto("Segure a tecla ou botão escolhido para suspender. Enquanto suspenso, "
+                        + "o mouse gira a câmera a partir do Vista.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
-        conteudoVista.addView(linhaNum("Sensibilidade X", 10, 3000, 1, 1, numPref("vista_sx", 1000), null));
-        conteudoVista.addView(linhaNum("Sensibilidade Y", 10, 3000, 1, 1, numPref("vista_sy", 1000), null));
-        conteudoVista.addView(linhaNum("Aceleração (0 a 10)", 0, 100, 1, 1, numPref("vista_acc", 50), null));
-        conteudoVista.addView(texto("Quanto maior a aceleração, menos a rapidez do arrasto conta.",
-                11, 0xFF8A8A99, Typeface.NORMAL));
-        boolean link = prefs.getInt("vista_link", 0) == 1;
-        conteudoVista.addView(tile("Travar X e Y juntos", link ? "Ligado" : "Desligado", () -> {
-            prefs.edit().putInt("vista_link", link ? 0 : 1).apply();
-            montarVista();
-        }));
-        conteudoVista.addView(tile("Tecla da seta do mouse",
-                "Atual: " + nomeOuNada(prefs.getInt("vista_seta", -1)),
-                () -> aguardarCaptura("vista_seta")));
-        conteudoVista.addView(tile("Tecla de fixar a vista",
-                "Atual: " + nomeOuNada(prefs.getInt("vista_fixar", -1)),
-                () -> aguardarCaptura("vista_fixar")));
+        conteudoVista.addView(tile("Tecla para suspender", subSuspender(), this::capturarSuspensao));
+        conteudoVista.addView(linhaNum("Sensibilidade X (%)", 10, 400, 5, 0, numPref("vista_sensx", 100), null));
+        conteudoVista.addView(linhaNum("Sensibilidade Y (%)", 10, 400, 5, 0, numPref("vista_sensy", 100), null));
         conteudoVista.addView(tile("Apagar vista", "Remove a vista da tela", () -> {
             prefs.edit().remove("vista").apply();
             redesenharBolhas();
