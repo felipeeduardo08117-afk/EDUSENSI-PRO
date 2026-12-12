@@ -419,7 +419,20 @@ public class MapeadorService extends AccessibilityService {
     // Cada botão do mouse (sem tecla mapeada) tem o seu próprio toque, para vários botões juntos não se cancelarem
     private static final int ID_BOTAO_BASE = -10;
 
+    // TESTE: clique esquerdo da seta como evento de mouse (o sistema converte em arraste), não como toque
+    private boolean arrastoMouse = false;
+
     void cliqueVirtualBotao(int indice, boolean baixo, float x, float y) {
+        if (indice == 0 && escritor != null) {
+            if (baixo) {
+                arrastoMouse = true;
+                escrever("M 0 " + (x + origemX) + " " + (y + origemY) + "\n");
+            } else {
+                arrastoMouse = false;
+                escrever("M 1 " + (x + origemX) + " " + (y + origemY) + "\n");
+            }
+            return;
+        }
         int id = ID_BOTAO_BASE - indice;
         if (baixo) {
             dedos.put(id, new Dedo(x, y));
@@ -434,6 +447,7 @@ public class MapeadorService extends AccessibilityService {
     }
 
     void atualizarClique(float x, float y) {
+        if (arrastoMouse) escrever("M 2 " + (x + origemX) + " " + (y + origemY) + "\n");
         boolean mudou = false;
         for (Map.Entry<Integer, Dedo> e : dedos.entrySet()) {
             int chave = e.getKey();
