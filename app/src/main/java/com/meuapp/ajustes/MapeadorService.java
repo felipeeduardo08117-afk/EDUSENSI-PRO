@@ -473,6 +473,8 @@ public class MapeadorService extends AccessibilityService {
         return -1;
     }
 
+    private final java.util.ArrayList<Integer> soltosNoQuadro = new java.util.ArrayList<>();
+
     // Um quadro: avança os tempos, tira quem acabou e manda o estado de todos os dedos ativos.
     // O injetor compara com o quadro anterior e levanta quem não está mais na lista.
     private void quadroInjecao() {
@@ -494,7 +496,8 @@ public class MapeadorService extends AccessibilityService {
 
             if (d.solto) {
                 Integer s = slotDe.remove(chave);
-                if (s != null) slotUsado[s] = false;
+                // o slot só é liberado depois deste quadro, para o toque novo não reaproveitar o mesmo número
+                if (s != null) soltosNoQuadro.add(s);
                 it.remove();
                 continue;
             }
@@ -523,6 +526,9 @@ public class MapeadorService extends AccessibilityService {
                     .append(' ').append(sy + origemY);
             n++;
         }
+
+        for (int s : soltosNoQuadro) slotUsado[s] = false;
+        soltosNoQuadro.clear();
 
         String quadro = "F " + n + corpo;
         if (!quadro.equals(ultimoQuadro)) {
@@ -793,13 +799,36 @@ public class MapeadorService extends AccessibilityService {
         if (!vistaEmCurso) return;
         float kx = prefs.getInt("vista_sensx", 100) / 100f;
         float ky = prefs.getInt("vista_sensy", 100) / 100f;
+        float dens = getResources().getDisplayMetrics().density;
+        // área de toque: quadro personalizado (retângulo) se ligado, senão o círculo pequeno de 110 dp
+        boolean quadroLigado = prefs.getBoolean("vista_quadro_on", false);
+        if (quadroLigado) {
+            // quadro maior = mais precisão (o mesmo movimento do mouse vira passos menores do dedo);
+            // quadro menor = mais rápido. Referência: 220 x 110 dp.
+            kx *= 220f / prefs.getInt("vista_quadro_w", 220);
+            ky *= 110f / prefs.getInt("vista_quadro_h", 110);
+        }
         float nx = vistaX + dx * kx;
         float ny = vistaY + dy * ky;
-        float raio = 110 * getResources().getDisplayMetrics().density;
+        boolean fora;
+        if (quadroLigado) {
+            float meiaW = prefs.getInt("vista_quadro_w", 220) * dens / 2f;
+            float meiaH = prefs.getInt("vista_quadro_h", 110) * dens / 2f;
+            fora = Math.abs(nx - vistaOx) > meiaW || Math.abs(ny - vistaOy) > meiaH;
+        } else {
+            fora = Math.hypot(nx - vistaOx, ny - vistaOy) > 110 * dens;
+        }
         // passou da borda: solta e aperta de novo no centro, sem limite de giro
-        if (Math.hypot(nx - vistaOx, ny - vistaOy) > raio) {
-            soltarVista();
-            vistaReiniciando = true;
+        if (fora) {
+            // sem borda: o toque antigo sai e um novo entra no centro no mesmo quadro,
+            // e o giro continua sem limite (o jogo recebe um toque novo, sem um salto de giro)
+            Dedo velho = dedos.get(idVista);
+            if (velho != null) velho.solto = true;
+            idVista++;
+            dedos.put(idVista, new Dedo(vistaOx, vistaOy));
+            vistaX = vistaOx;
+            vistaY = vistaOy;
+            agendarTick();
             return;
         }
         vistaX = nx;
@@ -814,7 +843,7 @@ public class MapeadorService extends AccessibilityService {
             d.y = vistaY;
         }
         d.solto = false;
-        agendarQuadroVista();
+        agendarTick();   // igual ao arrastar com a seta (que o usuário confirmou ser fluido): atualiza na hora
     }
 
     // Movimento do mouse: manda no máximo um quadro a cada FRAME_MS, para não encher a fila do injetor
