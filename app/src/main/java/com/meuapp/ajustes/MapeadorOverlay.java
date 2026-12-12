@@ -1509,6 +1509,14 @@ public class MapeadorOverlay {
         conteudoVista.addView(tile("Tecla para suspender", subSuspender(), this::capturarSuspensao));
         conteudoVista.addView(linhaNum("Sensibilidade X (%)", 10, 400, 5, 0, numPref("vista_sensx", 100), null));
         conteudoVista.addView(linhaNum("Sensibilidade Y (%)", 10, 400, 5, 0, numPref("vista_sensy", 100), null));
+        // Quadro personalizado: área de toque da vista maior (mais precisa e com menos re-ancoragens na borda)
+        boolean quadroOn = prefs.getBoolean("vista_quadro_on", false);
+        conteudoVista.addView(tile("Quadro personalizado", quadroOn ? "Ligado: área de toque pelo tamanho abaixo" : "Desligado: área de toque pequena (110 dp)", () -> {
+            prefs.edit().putBoolean("vista_quadro_on", !quadroOn).apply();
+            montarVista();
+        }));
+        conteudoVista.addView(linhaNum("Largura do quadro (dp)", 60, 600, 10, 0, numPref("vista_quadro_w", 220), null));
+        conteudoVista.addView(linhaNum("Altura do quadro (dp)", 40, 400, 10, 0, numPref("vista_quadro_h", 110), null));
         conteudoVista.addView(tile("Apagar vista", "Remove a vista da tela", () -> {
             prefs.edit().remove("vista").apply();
             redesenharBolhas();
