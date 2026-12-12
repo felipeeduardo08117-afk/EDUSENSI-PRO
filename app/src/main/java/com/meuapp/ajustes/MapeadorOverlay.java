@@ -606,6 +606,8 @@ public class MapeadorOverlay {
             menuPar.y = dp(8);
         } else {
             fecharColar();
+            // Fechou a central: sai do modo editar, senão a janela continua tocável e engole o clique do mouse
+            if (editando) setEdicao(false);
             // Volta o botão E para onde a central estava quando foi fechada (inclusive se você arrastou a central)
             int[] pos = new int[2];
             cartao.getLocationOnScreen(pos);
