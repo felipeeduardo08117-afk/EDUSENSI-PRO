@@ -11,8 +11,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.KeyEvent;
-import android.view.Surface;
-import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 
 import java.io.BufferedWriter;
@@ -26,8 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import rikka.shizuku.Shizuku;
 
@@ -39,11 +35,10 @@ import rikka.shizuku.Shizuku;
 // Teclas sem mapeamento passam normalmente para o jogo.
 //
 // ENVIO DOS TOQUES:
-//  - Principal: Shizuku escreve eventos multitoque direto no dispositivo de toque
-//    (sendevent). O Android vê dedos reais, então várias teclas seguradas ao mesmo tempo
-//    não se cancelam.
-//  - Reserva: se o Shizuku não estiver conectado, usa dispatchGesture (acessibilidade),
-//    como antes.
+//  - Principal: Shizuku roda o InjetorToque (um programa como shell) que injeta UM fluxo de toque
+//    com todos os dedos juntos. Assim as teclas não se cancelam entre si.
+//  - Reserva: se o Shizuku não estiver conectado ou o injetor falhar, usa dispatchGesture
+//    (acessibilidade), como antes.
 public class MapeadorService extends AccessibilityService {
 
     static final String PREFIXO = "map_";
@@ -53,7 +48,7 @@ public class MapeadorService extends AccessibilityService {
 
     private static final int DUR = 1;                    // segmento de 1ms (reserva)
     private static final int ID_TOQUE_INICIO = 1000000;
-    private static final int FRAME_MS = 8;               // intervalo entre quadros do Shizuku
+    private static final int FRAME_MS = 8;               // intervalo entre quadros do injetor
 
     static final int MOUSE_1 = 90001, MOUSE_5 = 90005;
     private static final String[] BOTOES_MOUSE = {"BTN_MOUSE", "BTN_RIGHT", "BTN_MIDDLE", "BTN_SIDE", "BTN_EXTRA"};
@@ -82,9 +77,7 @@ public class MapeadorService extends AccessibilityService {
     private boolean tickAgendado = false;
     private final Runnable tick = this::pulsar;
 
-    // ---------- Estado do envio por Shizuku ----------
-    private volatile String devTouch = null;             // ex.: /dev/input/event4
-    private volatile int maxX = 1080, maxY = 2408;       // faixa do ABS_MT_POSITION_X/Y
+    // ---------- Estado do injetor (Shizuku) ----------
     private volatile Process shell;
     private volatile BufferedWriter escritor;
     private volatile boolean preparando = false;
@@ -92,13 +85,7 @@ public class MapeadorService extends AccessibilityService {
     private final ExecutorService fila = Executors.newSingleThreadExecutor();
     private final HashMap<Integer, Integer> slotDe = new HashMap<>();
     private final boolean[] slotUsado = new boolean[10];
-    private int trackAtual = 1;
-    private boolean tocandoAgora = false;
-
-    private static final int EV_SYN = 0, EV_KEY = 1, EV_ABS = 3;
-    private static final int BTN_TOUCH = 330;
-    private static final int ABS_MT_SLOT = 47, ABS_MT_TOUCH_MAJOR = 48, ABS_MT_POSITION_X = 53,
-            ABS_MT_POSITION_Y = 54, ABS_MT_TRACKING_ID = 57;
+    private String ultimoQuadro = "";
 
     static class Dedo {
         float x, y, px, py;
@@ -171,7 +158,6 @@ public class MapeadorService extends AccessibilityService {
             info.flags |= AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
             setServiceInfo(info);
         }
-        prepararInjecao();
     }
 
     @Override
@@ -348,24 +334,30 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    // ---------- Shizuku: preparação ----------
-    // Descobre o dispositivo de toque (o que tem ABS_MT_POSITION_X/Y) e abre um shell que fica
-    // rodando. Roda em outra thread e não trava a tela.
+    // ---------- Shizuku: iniciar o injetor ----------
+    // Abre o InjetorToque como shell (app_process, lendo a classe de dentro do próprio APK).
+    // Roda em outra thread para não travar a tela.
     void prepararInjecao() {
-        if (escritor != null && devTouch != null) return;
+        if (escritor != null) return;
         long agora = SystemClock.uptimeMillis();
         if (preparando || agora - ultimaTentativa < 3000) return;
         ultimaTentativa = agora;
         preparando = true;
+        final String apk;
+        try {
+            apk = getPackageManager().getApplicationInfo(getPackageName(), 0).sourceDir;
+        } catch (Exception erro) {
+            preparando = false;
+            return;
+        }
         new Thread(() -> {
             try {
                 if (!Shizuku.pingBinder()
                         || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
                     return;
                 }
-                if (devTouch == null) lerTouch(MainActivity.executar("getevent -pl"));
-                if (devTouch == null) return;
-                Process p = MainActivity.abrirProcesso("sh");
+                Process p = MainActivity.abrirProcesso(
+                        "CLASSPATH=" + apk + " app_process /system/bin com.meuapp.ajustes.InjetorToque");
                 shell = p;
                 escritor = new BufferedWriter(new OutputStreamWriter(p.getOutputStream()));
             } catch (Exception erro) {
@@ -376,41 +368,8 @@ public class MapeadorService extends AccessibilityService {
         }).start();
     }
 
-    // Procura o dispositivo com ABS_MT_POSITION_X e Y e guarda o caminho e os máximos.
-    private void lerTouch(String saida) {
-        if (saida == null) return;
-        String caminho = null;
-        int mx = -1, my = -1;
-        Pattern maximo = Pattern.compile("max (\\d+)");
-        for (String linha : saida.split("\n")) {
-            if (linha.startsWith("add device")) {
-                if (devTouch == null && caminho != null && mx > 0 && my > 0) {
-                    devTouch = caminho;
-                    maxX = mx;
-                    maxY = my;
-                }
-                int i = linha.indexOf("/dev/input/");
-                caminho = i >= 0 ? linha.substring(i).trim() : null;
-                mx = -1;
-                my = -1;
-            } else if (linha.contains("ABS_MT_POSITION_X") || linha.contains("ABS_MT_POSITION_Y")) {
-                Matcher m = maximo.matcher(linha);
-                if (m.find()) {
-                    int v = Integer.parseInt(m.group(1));
-                    if (linha.contains("ABS_MT_POSITION_X")) mx = v;
-                    else my = v;
-                }
-            }
-        }
-        if (devTouch == null && caminho != null && mx > 0 && my > 0) {
-            devTouch = caminho;
-            maxX = mx;
-            maxY = my;
-        }
-    }
-
     private boolean injetorPronto() {
-        if (escritor != null && devTouch != null) return true;
+        if (escritor != null) return true;
         prepararInjecao();
         return false;
     }
@@ -420,14 +379,10 @@ public class MapeadorService extends AccessibilityService {
         escritor = null;
         slotDe.clear();
         for (int i = 0; i < slotUsado.length; i++) slotUsado[i] = false;
-        tocandoAgora = false;
+        ultimoQuadro = "";
     }
 
-    // ---------- Shizuku: envio ----------
-    private String ev(int tipo, int codigo, long valor) {
-        return "sendevent " + devTouch + " " + tipo + " " + codigo + " " + valor + "\n";
-    }
-
+    // ---------- Shizuku: envio de quadros ----------
     private void escrever(final String s) {
         final BufferedWriter w = escritor;
         if (w == null) return;
@@ -451,40 +406,8 @@ public class MapeadorService extends AccessibilityService {
         return -1;
     }
 
-    private int proximoTrack() {
-        trackAtual = trackAtual % 60000 + 1;
-        return trackAtual;
-    }
-
-    // Converte a coordenada da tela (já com a origem da janela somada) para a do dispositivo de toque.
-    private int[] paraToque(float sx, float sy) {
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        float w = dm.widthPixels, h = dm.heightPixels;
-        int rot = ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRotation();
-        float tx, ty;
-        switch (rot) {
-            case Surface.ROTATION_90:
-                tx = (1 - sy / h) * maxX;
-                ty = sx / w * maxY;
-                break;
-            case Surface.ROTATION_180:
-                tx = (1 - sx / w) * maxX;
-                ty = (1 - sy / h) * maxY;
-                break;
-            case Surface.ROTATION_270:
-                tx = sy / h * maxX;
-                ty = (1 - sx / w) * maxY;
-                break;
-            default:
-                tx = sx / w * maxX;
-                ty = sy / h * maxY;
-        }
-        tx = Math.max(0, Math.min(maxX, tx));
-        ty = Math.max(0, Math.min(maxY, ty));
-        return new int[]{(int) tx, (int) ty};
-    }
-
-    // Um quadro: avança os tempos, levanta dedos que acabaram e manda só o que mudou.
+    // Um quadro: avança os tempos, tira quem acabou e manda o estado de todos os dedos ativos.
+    // O injetor compara com o quadro anterior e levanta quem não está mais na lista.
     private void quadroInjecao() {
         for (Dedo d : dedos.values()) {
             if (d.restanteMs > 0) {
@@ -496,90 +419,62 @@ public class MapeadorService extends AccessibilityService {
             }
         }
 
-        StringBuilder sb = new StringBuilder();
-        boolean mudou = false;
+        StringBuilder corpo = new StringBuilder();
+        int n = 0;
         Iterator<Map.Entry<Integer, Dedo>> it = dedos.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<Integer, Dedo> e = it.next();
             int chave = e.getKey();
             Dedo d = e.getValue();
-            Integer slotObj = slotDe.get(chave);
 
             if (d.solto) {
-                if (slotObj != null) {
-                    int s = slotObj;
-                    sb.append(ev(EV_ABS, ABS_MT_SLOT, s));
-                    sb.append(ev(EV_ABS, ABS_MT_TRACKING_ID, 4294967295L));
-                    slotUsado[s] = false;
-                    slotDe.remove(chave);
-                    mudou = true;
-                }
+                Integer s = slotDe.remove(chave);
+                if (s != null) slotUsado[s] = false;
                 it.remove();
                 continue;
             }
 
+            Integer slotObj = slotDe.get(chave);
             if (slotObj == null) {
                 int novo = alocarSlot();
                 if (novo < 0) continue;
                 slotDe.put(chave, novo);
-                float sx, sy;
-                if (d.esperando) {
-                    sx = d.px;
-                    sy = d.py;
-                    d.x = d.alvoX;
-                    d.y = d.alvoY;
-                    d.esperando = false;
-                } else {
-                    sx = d.x;
-                    sy = d.y;
-                }
-                int[] t = paraToque(sx + origemX, sy + origemY);
-                sb.append(ev(EV_ABS, ABS_MT_SLOT, novo));
-                sb.append(ev(EV_ABS, ABS_MT_TRACKING_ID, proximoTrack()));
-                sb.append(ev(EV_ABS, ABS_MT_TOUCH_MAJOR, 30));
-                sb.append(ev(EV_ABS, ABS_MT_POSITION_X, t[0]));
-                sb.append(ev(EV_ABS, ABS_MT_POSITION_Y, t[1]));
-                d.px = sx;
-                d.py = sy;
-                mudou = true;
-            } else if (d.x != d.px || d.y != d.py) {
-                int s = slotObj;
-                int[] t = paraToque(d.x + origemX, d.y + origemY);
-                sb.append(ev(EV_ABS, ABS_MT_SLOT, s));
-                sb.append(ev(EV_ABS, ABS_MT_POSITION_X, t[0]));
-                sb.append(ev(EV_ABS, ABS_MT_POSITION_Y, t[1]));
-                d.px = d.x;
-                d.py = d.y;
-                mudou = true;
+                slotObj = novo;
             }
+
+            float sx, sy;
+            if (d.esperando) {
+                sx = d.px;
+                sy = d.py;
+                d.x = d.alvoX;
+                d.y = d.alvoY;
+                d.esperando = false;
+            } else {
+                sx = d.x;
+                sy = d.y;
+            }
+            corpo.append(' ').append(slotObj)
+                    .append(' ').append(sx + origemX)
+                    .append(' ').append(sy + origemY);
+            n++;
         }
 
-        boolean agora = !slotDe.isEmpty();
-        if (agora != tocandoAgora) {
-            tocandoAgora = agora;
-            sb.append(ev(EV_KEY, BTN_TOUCH, agora ? 1 : 0));
-            mudou = true;
-        }
-        if (mudou) {
-            sb.append(ev(EV_SYN, 0, 0));
-            escrever(sb.toString());
+        String quadro = "F " + n + corpo;
+        if (!quadro.equals(ultimoQuadro)) {
+            ultimoQuadro = quadro;
+            escrever(quadro + "\n");
         }
     }
 
-    // Levanta todos os dedos na hora (ao fechar o mapeador, perder o Shizuku ou o serviço parar).
+    // Levanta todos os dedos na hora (ao fechar o mapeador ou parar o serviço).
     private void liberarTudoInjecao() {
-        if (devTouch == null || (!tocandoAgora && slotDe.isEmpty())) return;
-        StringBuilder sb = new StringBuilder();
-        for (Integer s : slotDe.values()) {
-            sb.append(ev(EV_ABS, ABS_MT_SLOT, s));
-            sb.append(ev(EV_ABS, ABS_MT_TRACKING_ID, 4294967295L));
+        if (escritor == null) return;
+        if (!ultimoQuadro.equals("F 0")) {
+            ultimoQuadro = "F 0";
+            escrever("F 0\n");
         }
-        sb.append(ev(EV_KEY, BTN_TOUCH, 0));
-        sb.append(ev(EV_SYN, 0, 0));
-        escrever(sb.toString());
         slotDe.clear();
         for (int i = 0; i < slotUsado.length; i++) slotUsado[i] = false;
-        tocandoAgora = false;
     }
 
     // ---------- Envio de reserva (acessibilidade, quando o Shizuku não está ativo) ----------
