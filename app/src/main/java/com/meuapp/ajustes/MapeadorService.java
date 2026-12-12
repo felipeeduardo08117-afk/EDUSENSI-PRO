@@ -93,6 +93,7 @@ public class MapeadorService extends AccessibilityService {
         GestureDescription.StrokeDescription ultimo;
         boolean solto;
         long restanteMs;
+        long prazo;                  // hora (uptimeMillis) em que o toque deve soltar
         boolean esperando;
         boolean iniciado;
         float alvoX, alvoY;
@@ -269,6 +270,7 @@ public class MapeadorService extends AccessibilityService {
     private void toque(float x, float y, long duracao) {
         Dedo d = new Dedo(x, y);
         d.restanteMs = Math.max(1, duracao);
+        d.prazo = SystemClock.uptimeMillis() + Math.max(80, duracao);
         dedos.put(proximoIdToque++, d);
         agendarTick();
     }
@@ -424,13 +426,11 @@ public class MapeadorService extends AccessibilityService {
     // Um quadro: avança os tempos, tira quem acabou e manda o estado de todos os dedos ativos.
     // O injetor compara com o quadro anterior e levanta quem não está mais na lista.
     private void quadroInjecao() {
+        long agora = SystemClock.uptimeMillis();
         for (Dedo d : dedos.values()) {
-            if (d.restanteMs > 0) {
-                d.restanteMs -= FRAME_MS;
-                if (d.restanteMs <= 0) {
-                    d.restanteMs = 0;
-                    d.solto = true;
-                }
+            if (d.restanteMs > 0 && agora >= d.prazo) {
+                d.restanteMs = 0;
+                d.solto = true;
             }
         }
 
