@@ -365,7 +365,7 @@ public class MapeadorService extends AccessibilityService {
                 }
                 Path p = new Path();
                 p.moveTo(d.px + origemX, d.py + origemY);
-                GestureDescription.StrokeDescription aperta = new GestureDescription.StrokeDescription(p, 0, 1, true);
+                GestureDescription.StrokeDescription aperta = new GestureDescription.StrokeDescription(p, 0, DUR, true);
                 b.addStroke(aperta);
                 d.ultimo = aperta;
                 d.iniciado = true;
@@ -394,7 +394,18 @@ public class MapeadorService extends AccessibilityService {
                 if (d.restanteMs <= 0) d.solto = true;
             }
             boolean parado = x == d.px && y == d.py;
-            if (!toque && parado && !d.solto) continue;
+            if (!toque && parado && !d.solto) {
+                // tecla segurada parada entra em todo gesto enviado, como continuação; senão o sistema
+                // cancela o dedo quando outra tecla manda um gesto novo
+                Path fica = new Path();
+                fica.moveTo(d.px + origemX, d.py + origemY);
+                GestureDescription.StrokeDescription continuacao = d.ultimo.continueStroke(fica, 0, DUR, true);
+                b.addStroke(continuacao);
+                d.ultimo = continuacao;
+                ate.put(e.getKey(), new float[]{d.px, d.py});
+                algum = true;
+                continue;
+            }
 
             Path p = new Path();
             p.moveTo(d.px + origemX, d.py + origemY);
@@ -406,7 +417,7 @@ public class MapeadorService extends AccessibilityService {
             } else {
                 p.lineTo(x + origemX, y + origemY);
             }
-            long dur = (toque || !parado) ? DUR : 1;
+            long dur = DUR;   // todos os traços do gesto têm a mesma duração
             boolean continua = !d.solto;
             GestureDescription.StrokeDescription parte = d.ultimo == null
                     ? new GestureDescription.StrokeDescription(p, 0, dur, continua)
