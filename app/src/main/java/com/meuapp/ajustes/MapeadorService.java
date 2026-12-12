@@ -568,8 +568,10 @@ public class MapeadorService extends AccessibilityService {
     private void pulsar() {
         tickAgendado = false;
         if (injetorPronto()) {
+            ultimoQuadroMs = SystemClock.uptimeMillis();
             quadroInjecao();
-            if (!dedos.isEmpty()) adiarTick(FRAME_MS);
+            // só os toques com duração precisam de relógio; os segurados mudam apenas quando o dedo/mouse muda
+            if (temToqueTemporizado()) adiarTick(FRAME_MS);
             return;
         }
         if (dedos.isEmpty()) return;
@@ -812,7 +814,30 @@ public class MapeadorService extends AccessibilityService {
             d.y = vistaY;
         }
         d.solto = false;
+        agendarQuadroVista();
+    }
+
+    // Movimento do mouse: manda no máximo um quadro a cada FRAME_MS, para não encher a fila do injetor
+    private long ultimoQuadroMs = 0;
+
+    // Envio alinhado à tela: um quadro por atualização da tela, com a posição mais recente do mouse
+    private boolean quadroNoVsync = false;
+    private final android.view.Choreographer.FrameCallback quadroVsync = tempo -> {
+        quadroNoVsync = false;
         agendarTick();
+    };
+
+    private void agendarQuadroVista() {
+        if (quadroNoVsync) return;
+        quadroNoVsync = true;
+        android.view.Choreographer.getInstance().postFrameCallback(quadroVsync);
+    }
+
+    private boolean temToqueTemporizado() {
+        for (Dedo d : dedos.values()) {
+            if (d.restanteMs > 0) return true;
+        }
+        return false;
     }
 
     void alternarSuspensao() {
