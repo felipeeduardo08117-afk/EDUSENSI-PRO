@@ -12,12 +12,12 @@ import java.io.PrintWriter;
 import java.lang.reflect.Method;
 
 // Roda como shell (iniciado pelo Shizuku com app_process). Lê do stdin linhas no formato:
-//   F n id x y id x y ...      -> estado dos dedos do app (joystick, toques, botões)
-//   V 1 ox oy kx ky mw mh passo -> liga a vista: um dedo fixo em (ox,oy), movido pelo mouse
-//   V 0                         -> desliga a vista (levanta o dedo)
-//   R                           -> cancela tudo
-// A vista é movida AQUI, no injetor: o injetor lê o mouse direto do sistema (getevent) e anda
-// o dedo da vista em passos pequenos a cada 8 ms. Assim não depende da captura do app.
+//   F n id x y id x y ...        -> estado dos dedos do app (joystick, toques, botões): não muda
+//   V 1 ox oy kx ky mw mh passo  -> liga a vista: um dedo fixo em (ox,oy), movido pelo mouse
+//   V 0                          -> desliga a vista (levanta o dedo)
+//   R                            -> cancela tudo
+// A vista é movida AQUI: o injetor lê o mouse direto do sistema (getevent) e manda a posição
+// nova a cada relatório do mouse, sem temporizador e sem limite de passo.
 // Injeta no sistema UM fluxo de toque com todos os dedos juntos. Quem sai da lista é levantado.
 // Erros são gravados em /data/local/tmp/injetor_log.txt.
 public class InjetorToque {
@@ -41,9 +41,8 @@ public class InjetorToque {
     // estado da vista
     private static boolean vOn = false;
     private static int vId = VISTA_BASE;
-    private static float vOx, vOy, vX, vY, vKx, vKy, vMeiaW, vMeiaH, vPasso;
+    private static float vOx, vOy, vX, vY, vKx, vKy, vMeiaW, vMeiaH;
     private static boolean vCirculo;
-    private static float pendX = 0, pendY = 0;
 
     public static void main(String[] args) {
         try {
@@ -60,7 +59,6 @@ public class InjetorToque {
         }
 
         iniciarLeitorMouse();
-        iniciarPassosVista();
 
         try {
             BufferedReader r = new BufferedReader(new InputStreamReader(System.in));
@@ -111,42 +109,21 @@ public class InjetorToque {
         t.start();
     }
 
+    // Cada relatório do mouse vai direto para a vista: sem temporizador e sem limite de passo
     private static void acumularMouse(long dx, long dy) {
         synchronized (LOCK) {
             if (!vOn) return;
-            pendX += dx * vKx;
-            pendY += dy * vKy;
+            try {
+                moverVista(dx * vKx, dy * vKy);
+            } catch (Exception erro) {
+                registrar("mover vista: " + erro);
+            }
         }
     }
 
-    // ---------- Passos da vista: um passo pequeno a cada 8 ms, para o giro ser contínuo ----------
-    private static void iniciarPassosVista() {
-        Thread t = new Thread(() -> {
-            while (true) {
-                try {
-                    Thread.sleep(8);
-                } catch (InterruptedException ignorado) {
-                }
-                try {
-                    synchronized (LOCK) {
-                        if (vOn && (pendX != 0 || pendY != 0)) passoVista();
-                    }
-                } catch (Exception erro) {
-                    registrar("passo vista: " + erro);
-                }
-            }
-        });
-        t.setDaemon(true);
-        t.start();
-    }
-
-    private static void passoVista() throws Exception {
-        float sx = Math.max(-vPasso, Math.min(vPasso, pendX));
-        float sy = Math.max(-vPasso, Math.min(vPasso, pendY));
-        pendX -= sx;
-        pendY -= sy;
-        float nx = vX + sx;
-        float ny = vY + sy;
+    private static void moverVista(float mx, float my) throws Exception {
+        float nx = vX + mx;
+        float ny = vY + my;
         boolean fora;
         if (vCirculo) {
             fora = Math.hypot(nx - vOx, ny - vOy) > vMeiaW;
@@ -174,17 +151,14 @@ public class InjetorToque {
     }
 
     private static void vistaLigar(String[] p) throws Exception {
-        // V 1 ox oy kx ky mw mh passo  (mh <= 0 = área circular de raio mw)
+        // V 1 ox oy kx ky mw mh passo  (mh <= 0 = área circular de raio mw; passo não é mais usado)
         vOx = Float.parseFloat(p[2]);
         vOy = Float.parseFloat(p[3]);
         vKx = Float.parseFloat(p[4]);
         vKy = Float.parseFloat(p[5]);
         vMeiaW = Float.parseFloat(p[6]);
         vMeiaH = Float.parseFloat(p[7]);
-        vPasso = Float.parseFloat(p[8]);
         vCirculo = vMeiaH <= 0;
-        pendX = 0;
-        pendY = 0;
         if (vOn) soltar(vId);
         vId++;
         vX = vOx;
@@ -197,8 +171,6 @@ public class InjetorToque {
     private static void vistaDesligar() throws Exception {
         if (!vOn) return;
         vOn = false;
-        pendX = 0;
-        pendY = 0;
         soltar(vId);
         registrar("vista desligada");
     }
@@ -215,8 +187,6 @@ public class InjetorToque {
         enviar(ACAO_CANCEL);
         n = 0;
         vOn = false;
-        pendX = 0;
-        pendY = 0;
         registrar("reset");
     }
 
