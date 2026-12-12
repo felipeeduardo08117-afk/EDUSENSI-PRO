@@ -148,6 +148,18 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
+    // Diagnóstico: grava eventos em Android/data/com.meuapp.ajustes/files/mapeador_log.txt
+    private void registrar(String texto) {
+        try {
+            java.io.File pasta = getExternalFilesDir(null);
+            if (pasta == null) return;
+            java.io.FileWriter w = new java.io.FileWriter(new java.io.File(pasta, "mapeador_log.txt"), true);
+            w.write(SystemClock.uptimeMillis() + " " + texto + "\n");
+            w.close();
+        } catch (Exception ignorado) {
+        }
+    }
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
@@ -182,6 +194,8 @@ public class MapeadorService extends AccessibilityService {
         if (joyTratar(e)) return true;
 
         int tecla = e.getKeyCode();
+        registrar("tecla " + tecla + " acao " + e.getAction()
+                + " mapeada " + (prefs.getString(PREFIXO + tecla, null) != null));
         Config c = Config.ler(prefs.getString(PREFIXO + tecla, null));
         if (c == null) return false;
 
@@ -375,6 +389,7 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private void derrubarInjecao() {
+        registrar("injetor caiu");
         shell = null;
         escritor = null;
         slotDe.clear();
@@ -751,6 +766,7 @@ public class MapeadorService extends AccessibilityService {
     }
 
     void mouseBotao(String nome, boolean baixo) {
+        registrar("mouse " + nome + " baixo " + baixo);
         if (nome.isEmpty()) return;
         if (nome.equals(prefs.getString("suspender_mouse", ""))) {
             if (baixo) alternarSuspensao();
