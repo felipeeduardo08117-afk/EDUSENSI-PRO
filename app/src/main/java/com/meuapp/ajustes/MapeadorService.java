@@ -575,9 +575,11 @@ public class MapeadorService extends AccessibilityService {
         tickAgendado = false;
         if (injetorPronto()) {
             ultimoQuadroMs = SystemClock.uptimeMillis();
+            // a vista anda um passo pequeno por quadro enquanto sobrar movimento do mouse
+            if (temPendenteVista()) aplicarPassoVista();
             quadroInjecao();
-            // só os toques com duração precisam de relógio; os segurados mudam apenas quando o dedo/mouse muda
-            if (temToqueTemporizado()) adiarTick(FRAME_MS);
+            // só os toques com duração e a vista com movimento pendente precisam de relógio
+            if (temToqueTemporizado() || temPendenteVista()) adiarTick(FRAME_MS);
             return;
         }
         if (dedos.isEmpty()) return;
@@ -758,7 +760,43 @@ public class MapeadorService extends AccessibilityService {
     private boolean modoCamera = false;
     private float vistaOx, vistaOy, vistaX, vistaY;
 
+    // Vista nova: o injetor (Shizuku) segura o dedo fixo e lê o mouse direto do sistema.
+    // Aqui só mandamos a posição e a área da vista.
     private void iniciarVista(String v) {
+        String[] p = v.split("\\|");
+        if (p.length < 2) return;
+        float ox, oy;
+        try {
+            ox = Float.parseFloat(p[0]);
+            oy = Float.parseFloat(p[1]);
+        } catch (Exception e) { return; }
+        if (!injetorPronto()) return;
+        vistaOx = ox;
+        vistaOy = oy;
+        vistaX = ox;
+        vistaY = oy;
+        float dens = getResources().getDisplayMetrics().density;
+        float kx = prefs.getInt("vista_sensx", 100) / 100f;
+        float ky = prefs.getInt("vista_sensy", 100) / 100f;
+        float mw, mh;
+        if (prefs.getBoolean("vista_quadro_on", false)) {
+            int qw = prefs.getInt("vista_quadro_w", 220);
+            int qh = prefs.getInt("vista_quadro_h", 110);
+            kx *= 220f / qw;
+            ky *= 110f / qh;
+            mw = qw * dens / 2f;
+            mh = qh * dens / 2f;
+        } else {
+            mw = 110 * dens;
+            mh = 0;   // área circular
+        }
+        escrever("V 1 " + (ox + origemX) + " " + (oy + origemY) + " " + kx + " " + ky
+                + " " + mw + " " + mh + " " + (6 * dens) + "\n");
+        vistaEmCurso = true;
+    }
+
+    // versão antiga (dedo do app); não é mais usada
+    private void iniciarVistaAntiga(String v) {
         String[] p = v.split("\\|");
         if (p.length < 2) return;
         try {
@@ -778,15 +816,17 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private void soltarVista() {
-        Dedo d = dedos.get(idVista);
-        if (d != null) {
-            d.solto = true;
-            agendarTick();
-        }
+        escrever("V 0\n");   // o injetor levanta o dedo da vista
         vistaEmCurso = false;
     }
 
+    // A vista agora é movida pelo injetor, que lê o mouse direto do sistema (getevent).
+    // Esta função não faz mais nada: fica só para não quebrar quem a chama.
     void mouseMovido(float dx, float dy) {
+    }
+
+    // versão antiga (movimento pelo app); não é mais usada
+    private void mouseMovidoAntigo(float dx, float dy) {
         if (!modoCamera) return;
         String v = prefs.getString("vista", null);
         if (v == null) return;
@@ -808,8 +848,34 @@ public class MapeadorService extends AccessibilityService {
             kx *= 220f / prefs.getInt("vista_quadro_w", 220);
             ky *= 110f / prefs.getInt("vista_quadro_h", 110);
         }
-        float nx = vistaX + dx * kx;
-        float ny = vistaY + dy * ky;
+        // o movimento entra numa fila: a vista anda em passos pequenos, distribuídos entre quadros
+        pendX += dx * kx;
+        pendY += dy * ky;
+        aplicarPassoVista();
+        agendarTick();
+    }
+
+    // Movimento pendente da vista (o que ainda falta andar depois de um movimento grande do mouse)
+    private float pendX = 0, pendY = 0;
+
+    private boolean temPendenteVista() {
+        return vistaEmCurso && (pendX != 0 || pendY != 0);
+    }
+
+    // Anda no máximo um passo pequeno por quadro. Não agenda nada: quem chama decide quando o próximo quadro sai.
+    private void aplicarPassoVista() {
+        if (!vistaEmCurso) { pendX = 0; pendY = 0; return; }
+        float dens = getResources().getDisplayMetrics().density;
+        float passo = 6 * dens;
+        float sx = Math.max(-passo, Math.min(passo, pendX));
+        float sy = Math.max(-passo, Math.min(passo, pendY));
+        pendX -= sx;
+        pendY -= sy;
+        if (sx == 0 && sy == 0) return;
+
+        boolean quadroLigado = prefs.getBoolean("vista_quadro_on", false);
+        float nx = vistaX + sx;
+        float ny = vistaY + sy;
         boolean fora;
         if (quadroLigado) {
             float meiaW = prefs.getInt("vista_quadro_w", 220) * dens / 2f;
@@ -818,17 +884,14 @@ public class MapeadorService extends AccessibilityService {
         } else {
             fora = Math.hypot(nx - vistaOx, ny - vistaOy) > 110 * dens;
         }
-        // passou da borda: solta e aperta de novo no centro, sem limite de giro
+        // passou da borda: o toque novo entra no centro antes do antigo sair (sem limite de giro)
         if (fora) {
-            // sem borda: o toque antigo sai e um novo entra no centro no mesmo quadro,
-            // e o giro continua sem limite (o jogo recebe um toque novo, sem um salto de giro)
             Dedo velho = dedos.get(idVista);
             if (velho != null) velho.solto = true;
             idVista++;
             dedos.put(idVista, new Dedo(vistaOx, vistaOy));
             vistaX = vistaOx;
             vistaY = vistaOy;
-            agendarTick();
             return;
         }
         vistaX = nx;
@@ -843,7 +906,6 @@ public class MapeadorService extends AccessibilityService {
             d.y = vistaY;
         }
         d.solto = false;
-        agendarTick();   // igual ao arrastar com a seta (que o usuário confirmou ser fluido): atualiza na hora
     }
 
     // Movimento do mouse: manda no máximo um quadro a cada FRAME_MS, para não encher a fila do injetor
