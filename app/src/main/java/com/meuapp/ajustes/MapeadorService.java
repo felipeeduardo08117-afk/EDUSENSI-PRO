@@ -416,13 +416,37 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    void atualizarClique(float x, float y) {
-        Dedo d = dedos.get(ID_CLIQUE);
-        if (d != null && !d.solto) {
-            d.x = x;
-            d.y = y;
+    // Cada botão do mouse (sem tecla mapeada) tem o seu próprio toque, para vários botões juntos não se cancelarem
+    private static final int ID_BOTAO_BASE = -10;
+
+    void cliqueVirtualBotao(int indice, boolean baixo, float x, float y) {
+        int id = ID_BOTAO_BASE - indice;
+        if (baixo) {
+            dedos.put(id, new Dedo(x, y));
             agendarTick();
+        } else {
+            Dedo d = dedos.get(id);
+            if (d != null) {
+                d.solto = true;
+                agendarTick();
+            }
         }
+    }
+
+    void atualizarClique(float x, float y) {
+        boolean mudou = false;
+        for (Map.Entry<Integer, Dedo> e : dedos.entrySet()) {
+            int chave = e.getKey();
+            if (chave == ID_CLIQUE || chave <= ID_BOTAO_BASE) {
+                Dedo d = e.getValue();
+                if (!d.solto) {
+                    d.x = x;
+                    d.y = y;
+                    mudou = true;
+                }
+            }
+        }
+        if (mudou) agendarTick();
     }
 
     // ---------- Shizuku: envio de quadros ----------
@@ -753,7 +777,7 @@ public class MapeadorService extends AccessibilityService {
         vistaEmCurso = false;
     }
 
-    void mouseMovido(int dx, int dy) {
+    void mouseMovido(float dx, float dy) {
         if (!modoCamera) return;
         String v = prefs.getString("vista", null);
         if (v == null) return;
@@ -786,7 +810,13 @@ public class MapeadorService extends AccessibilityService {
 
     void alternarSuspensao() {
         modoCamera = !modoCamera;
-        if (!modoCamera) soltarVista();
+        if (!modoCamera) {
+            soltarVista();
+        } else {
+            // o ponto do Vista fica pressionado na tela desde já, e o mouse gira a partir dele
+            String v = prefs.getString("vista", null);
+            if (v != null && !vistaEmCurso) iniciarVista(v);
+        }
         if (overlay != null) overlay.modoCamera(modoCamera);
     }
 
