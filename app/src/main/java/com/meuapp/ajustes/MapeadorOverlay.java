@@ -228,7 +228,11 @@ public class MapeadorOverlay {
     // ---------- Seta do mouse ----------
 
     // Lê os movimentos do mouse com "getevent" (Shizuku) e move a seta na tela
+    // TESTE: true = não inicia o leitor do mouse (a seta não se move, mas o clique do mouse fica livre)
+    private static final boolean TESTE_SEM_LEITOR_MOUSE = true;
+
     private void iniciarMouse() {
+        if (TESTE_SEM_LEITOR_MOUSE) return;
         if (leitorMouse != null) return;
         lendoMouse = true;
         leitorMouse = new Thread(() -> {
