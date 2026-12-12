@@ -762,7 +762,7 @@ public class MapeadorService extends AccessibilityService {
 
     // Vista nova: o injetor (Shizuku) segura o dedo fixo e lê o mouse direto do sistema.
     // Aqui só mandamos a posição e a área da vista.
-    private void iniciarVista(String v) {
+    private void iniciarVistaNova(String v) {
         String[] p = v.split("\\|");
         if (p.length < 2) return;
         float ox, oy;
@@ -796,7 +796,7 @@ public class MapeadorService extends AccessibilityService {
     }
 
     // versão antiga (dedo do app); não é mais usada
-    private void iniciarVistaAntiga(String v) {
+    private void iniciarVista(String v) {
         String[] p = v.split("\\|");
         if (p.length < 2) return;
         try {
@@ -816,17 +816,17 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private void soltarVista() {
-        escrever("V 0\n");   // o injetor levanta o dedo da vista
+        pendX = 0;
+        pendY = 0;
+        Dedo d = dedos.get(idVista);
+        if (d != null) {
+            d.solto = true;
+            agendarTick();
+        }
         vistaEmCurso = false;
     }
 
-    // A vista agora é movida pelo injetor, que lê o mouse direto do sistema (getevent).
-    // Esta função não faz mais nada: fica só para não quebrar quem a chama.
     void mouseMovido(float dx, float dy) {
-    }
-
-    // versão antiga (movimento pelo app); não é mais usada
-    private void mouseMovidoAntigo(float dx, float dy) {
         if (!modoCamera) return;
         String v = prefs.getString("vista", null);
         if (v == null) return;
