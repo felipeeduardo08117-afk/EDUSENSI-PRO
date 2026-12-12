@@ -12,12 +12,8 @@ import java.io.PrintWriter;
 import java.lang.reflect.Method;
 
 // Roda como shell (iniciado pelo Shizuku com app_process). Lê do stdin linhas no formato:
-//   F n id x y id x y ...        -> estado dos dedos do app (joystick, toques, botões): não muda
-//   V 1 ox oy kx ky mw mh passo  -> liga a vista: um dedo fixo em (ox,oy), movido pelo mouse
-//   V 0                          -> desliga a vista (levanta o dedo)
-//   R                            -> cancela tudo
-// A vista é movida AQUI: o injetor lê o mouse direto do sistema (getevent) e manda a posição
-// nova a cada relatório do mouse, sem temporizador e sem limite de passo.
+//   F n id x y id x y ...
+// onde n é a quantidade de dedos ativos e cada dedo tem um id (slot) e a posição na tela em pixels.
 // Injeta no sistema UM fluxo de toque com todos os dedos juntos. Quem sai da lista é levantado.
 // Erros são gravados em /data/local/tmp/injetor_log.txt.
 public class InjetorToque {
@@ -26,9 +22,6 @@ public class InjetorToque {
     private static final int ACAO_DOWN = 0, ACAO_UP = 1, ACAO_MOVE = 2;
     private static final int ACAO_POINTER_DOWN = 5, ACAO_POINTER_UP = 6, ACAO_CANCEL = 3;
     private static final String LOG = "/data/local/tmp/injetor_log.txt";
-    private static final int VISTA_BASE = 900000;   // ids do dedo da vista (nunca batem com os ids do app)
-
-    private static final Object LOCK = new Object();
 
     private static Object gerenciador;
     private static Method injetar;
@@ -37,12 +30,6 @@ public class InjetorToque {
     private static final float[] xs = new float[MAX];
     private static final float[] ys = new float[MAX];
     private static long tempoBaixo = 0;
-
-    // estado da vista
-    private static boolean vOn = false;
-    private static int vId = VISTA_BASE;
-    private static float vOx, vOy, vX, vY, vKx, vKy, vMeiaW, vMeiaH;
-    private static boolean vCirculo;
 
     public static void main(String[] args) {
         try {
@@ -58,17 +45,12 @@ public class InjetorToque {
             return;
         }
 
-        iniciarLeitorMouse();
-
         try {
             BufferedReader r = new BufferedReader(new InputStreamReader(System.in));
             String linha;
             while ((linha = r.readLine()) != null) {
                 try {
-                    String[] p = linha.trim().split("\\s+");
-                    synchronized (LOCK) {
-                        quadro(p);
-                    }
+                    quadro(linha.trim().split("\\s+"));
                 } catch (Exception erro) {
                     registrar("quadro: " + erro);
                 }
@@ -78,104 +60,6 @@ public class InjetorToque {
         }
     }
 
-    // ---------- Leitor do mouse (getevent): só linhas de movimento relativo (EV_REL) ----------
-    private static void iniciarLeitorMouse() {
-        Thread t = new Thread(() -> {
-            try {
-                Process pr = new ProcessBuilder("getevent", "-lt").redirectErrorStream(true).start();
-                BufferedReader r = new BufferedReader(new InputStreamReader(pr.getInputStream()));
-                String l;
-                long dx = 0, dy = 0;
-                while ((l = r.readLine()) != null) {
-                    if (l.contains("SYN_REPORT")) {
-                        if (dx != 0 || dy != 0) acumularMouse(dx, dy);
-                        dx = 0;
-                        dy = 0;
-                    } else if (l.contains("EV_REL")) {
-                        String[] p = l.trim().split("\\s+");
-                        if (p.length < 2) continue;
-                        long v = Long.parseLong(p[p.length - 1], 16);
-                        int valor = (int) v;   // ffffffff vira -1
-                        if (l.contains("REL_X")) dx += valor;
-                        else if (l.contains("REL_Y")) dy += valor;
-                    }
-                }
-                registrar("leitor do mouse terminou");
-            } catch (Exception erro) {
-                registrar("leitor do mouse: " + erro);
-            }
-        });
-        t.setDaemon(true);
-        t.start();
-    }
-
-    // Cada relatório do mouse vai direto para a vista: sem temporizador e sem limite de passo
-    private static void acumularMouse(long dx, long dy) {
-        synchronized (LOCK) {
-            if (!vOn) return;
-            try {
-                moverVista(dx * vKx, dy * vKy);
-            } catch (Exception erro) {
-                registrar("mover vista: " + erro);
-            }
-        }
-    }
-
-    private static void moverVista(float mx, float my) throws Exception {
-        float nx = vX + mx;
-        float ny = vY + my;
-        boolean fora;
-        if (vCirculo) {
-            fora = Math.hypot(nx - vOx, ny - vOy) > vMeiaW;
-        } else {
-            fora = Math.abs(nx - vOx) > vMeiaW || Math.abs(ny - vOy) > vMeiaH;
-        }
-        if (fora) {
-            // sem borda: o dedo novo entra no centro antes do antigo sair (o giro continua)
-            int antigo = vId;
-            vId++;
-            pressionar(vId, vOx, vOy);
-            soltar(antigo);
-            vX = vOx;
-            vY = vOy;
-            return;
-        }
-        vX = nx;
-        vY = ny;
-        int k = indice(ids, n, vId);
-        if (k >= 0) {
-            xs[k] = vX;
-            ys[k] = vY;
-            enviar(ACAO_MOVE);
-        }
-    }
-
-    private static void vistaLigar(String[] p) throws Exception {
-        // V 1 ox oy kx ky mw mh passo  (mh <= 0 = área circular de raio mw; passo não é mais usado)
-        vOx = Float.parseFloat(p[2]);
-        vOy = Float.parseFloat(p[3]);
-        vKx = Float.parseFloat(p[4]);
-        vKy = Float.parseFloat(p[5]);
-        vMeiaW = Float.parseFloat(p[6]);
-        vMeiaH = Float.parseFloat(p[7]);
-        vCirculo = vMeiaH <= 0;
-        if (vOn) soltar(vId);
-        vId++;
-        vX = vOx;
-        vY = vOy;
-        vOn = true;
-        pressionar(vId, vOx, vOy);
-        registrar("vista ligada");
-    }
-
-    private static void vistaDesligar() throws Exception {
-        if (!vOn) return;
-        vOn = false;
-        soltar(vId);
-        registrar("vista desligada");
-    }
-
-    // ---------- Frame de dedos ----------
     // "R": cancela qualquer toque injetado que ainda esteja aberto no sistema
     private static void resetar() throws Exception {
         if (n == 0) {
@@ -186,18 +70,12 @@ public class InjetorToque {
         }
         enviar(ACAO_CANCEL);
         n = 0;
-        vOn = false;
         registrar("reset");
     }
 
     private static void quadro(String[] p) throws Exception {
         if (p.length >= 1 && p[0].equals("R")) {
             resetar();
-            return;
-        }
-        if (p.length >= 2 && p[0].equals("V")) {
-            if (p[1].equals("0")) vistaDesligar();
-            else if (p.length >= 9) vistaLigar(p);
             return;
         }
         if (p.length < 2 || !p[0].equals("F")) return;
@@ -211,16 +89,25 @@ public class InjetorToque {
             nY[i] = Float.parseFloat(p[4 + i * 3]);
         }
 
-        // 1) quem entrou na lista é colocado no chão PRIMEIRO (troca de toque sem buraco)
+        // 1) quem entrou na lista é colocado no chão PRIMEIRO (troca de toque sem buraco: o novo entra antes do antigo sair)
         for (int i = 0; i < novo; i++) {
             if (indice(ids, n, nIds[i]) < 0 && n < MAX) {
-                pressionarComPosicao(nIds[i], nX[i], nY[i]);
+                ids[n] = nIds[i];
+                xs[n] = nX[i];
+                ys[n] = nY[i];
+                n++;
+                if (n == 1) {
+                    tempoBaixo = SystemClock.uptimeMillis();
+                    enviar(ACAO_DOWN);
+                } else {
+                    enviar(ACAO_POINTER_DOWN | ((n - 1) << 8));
+                }
             }
         }
 
-        // 2) quem saiu da lista é levantado, menos o dedo da vista (ele é controlado pelo próprio injetor)
+        // 2) quem saiu da lista é levantado (de trás para frente, para não bagunçar os índices)
         for (int i = n - 1; i >= 0; i--) {
-            if (indice(nIds, novo, ids[i]) < 0 && !(vOn && ids[i] == vId)) {
+            if (indice(nIds, novo, ids[i]) < 0) {
                 if (n == 1) {
                     enviar(ACAO_UP);
                     n = 0;
@@ -242,38 +129,6 @@ public class InjetorToque {
             }
         }
         if (mexeu && n > 0) enviar(ACAO_MOVE);
-    }
-
-    private static void pressionarComPosicao(int id, float x, float y) throws Exception {
-        ids[n] = id;
-        xs[n] = x;
-        ys[n] = y;
-        n++;
-        if (n == 1) {
-            tempoBaixo = SystemClock.uptimeMillis();
-            enviar(ACAO_DOWN);
-        } else {
-            enviar(ACAO_POINTER_DOWN | ((n - 1) << 8));
-        }
-    }
-
-    // o dedo da vista entra no centro (usa a mesma rotina de entrada dos outros dedos)
-    private static void pressionar(int id, float x, float y) throws Exception {
-        if (n >= MAX) return;
-        pressionarComPosicao(id, x, y);
-    }
-
-    // levanta um dedo pelo id, sem mexer nos outros
-    private static void soltar(int id) throws Exception {
-        int i = indice(ids, n, id);
-        if (i < 0) return;
-        if (n == 1) {
-            enviar(ACAO_UP);
-            n = 0;
-        } else {
-            enviar(ACAO_POINTER_UP | (i << 8));
-            remover(i);
-        }
     }
 
     private static int indice(int[] vetor, int tamanho, int id) {
