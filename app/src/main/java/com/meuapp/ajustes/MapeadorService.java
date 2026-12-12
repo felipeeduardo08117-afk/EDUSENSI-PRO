@@ -788,10 +788,12 @@ public class MapeadorService extends AccessibilityService {
         float nx = vistaX + dx * kx;
         float ny = vistaY + dy * ky;
         float raio = 110 * getResources().getDisplayMetrics().density;
-        if (Math.hypot(nx - vistaOx, ny - vistaOy) > raio) {
-            soltarVista();
-            iniciarVista(v);
-            return;
+        // passou do limite: o ponto fica preso na borda do círculo (sem soltar e apertar de novo, que tremia)
+        double distancia = Math.hypot(nx - vistaOx, ny - vistaOy);
+        if (distancia > raio) {
+            float f = (float) (raio / distancia);
+            nx = vistaOx + (nx - vistaOx) * f;
+            ny = vistaOy + (ny - vistaOy) * f;
         }
         vistaX = nx;
         vistaY = ny;
