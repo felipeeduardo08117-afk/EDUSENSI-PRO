@@ -424,15 +424,19 @@ public class MapeadorOverlay {
                 return;
             }
         }
-        // botão esquerdo sem tecla mapeada: vira um toque na posição da seta virtual (o jogo aceita toque).
-        // Os outros botões seguem o mapeamento normal (só fazem algo se tiverem tecla no HUD).
-        int codigoBotao = MapeadorService.codigoDoBotao(nome);
-        if (codigoBotao == MapeadorService.MOUSE_1 && servico != null && seta != null && !modoCamera
-                && prefs.getString(MapeadorService.PREFIXO + codigoBotao, null) == null) {
-            servico.cliqueVirtualBotao(codigoBotao - MapeadorService.MOUSE_1, baixo,
-                    setaX - MapeadorService.origemX, setaY - MapeadorService.origemY);
+        boolean setaNaTela = !ocultos && setaVisivel() && seta != null;
+        // Seta visível (modo normal): o botão esquerdo é sempre um toque na seta, e os outros botões não fazem nada.
+        // Assim o menu e o jogo recebem o clique da seta, sem disparar tecla do HUD.
+        if (setaNaTela && !modoCamera) {
+            if (MapeadorService.codigoDoBotao(nome) == MapeadorService.MOUSE_1 && servico != null) {
+                servico.cliqueVirtualBotao(0, baixo,
+                        setaX - MapeadorService.origemX, setaY - MapeadorService.origemY);
+            }
             return;
         }
+        // HUD escondido: o mouse é o normal, sem teclas do HUD
+        if (ocultos) return;
+        // Vista suspensa: as teclas do mouse do HUD funcionam
         if (servico != null) servico.mouseBotao(nome, baixo);
     }
 
@@ -503,8 +507,12 @@ public class MapeadorOverlay {
         if (!capturando || seta == null || modoCamera) return;
         float k = prefs.getInt("seta_vel", 100) / 100f;   // velocidade ajustável em Ajustes
         float tam = tamanhoSetaPx();
-        setaX = Math.max(0, Math.min(telaLarg - tam, setaX + dx * k));
-        setaY = Math.max(0, Math.min(telaAlt - tam, setaY + dy * k));
+        // tamanho real da tela na orientação atual (o celular pode estar deitado): o tamanho guardado no início não serve
+        android.graphics.Point real = new android.graphics.Point();
+        ((android.view.WindowManager) servico.getSystemService(Context.WINDOW_SERVICE))
+                .getDefaultDisplay().getRealSize(real);
+        setaX = Math.max(0, Math.min(real.x - tam, setaX + dx * k));
+        setaY = Math.max(0, Math.min(real.y - tam, setaY + dy * k));
         seta.invalidate();
         // se o botão esquerdo está apertado, o toque acompanha a seta virtual
         if (servico != null) {
