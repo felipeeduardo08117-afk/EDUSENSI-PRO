@@ -352,7 +352,7 @@ public class MapeadorService extends AccessibilityService {
     // Descobre o dispositivo de toque (o que tem ABS_MT_POSITION_X/Y) e abre um shell que fica
     // rodando. Roda em outra thread e não trava a tela.
     void prepararInjecao() {
-        if (escritor != null && shell != null && shell.isAlive() && devTouch != null) return;
+        if (escritor != null && devTouch != null) return;
         long agora = SystemClock.uptimeMillis();
         if (preparando || agora - ultimaTentativa < 3000) return;
         ultimaTentativa = agora;
@@ -410,7 +410,7 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private boolean injetorPronto() {
-        if (escritor != null && shell != null && shell.isAlive() && devTouch != null) return true;
+        if (escritor != null && devTouch != null) return true;
         prepararInjecao();
         return false;
     }
