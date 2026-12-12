@@ -424,6 +424,11 @@ public class MapeadorOverlay {
                 return;
             }
         }
+        // botão escolhido para suspender a Vista: sempre passa para o serviço (vale com a seta visível e suspensa)
+        if (nome.equals(prefs.getString("suspender_mouse", "")) && servico != null) {
+            servico.mouseBotao(nome, baixo);
+            return;
+        }
         boolean setaNaTela = !ocultos && setaVisivel() && seta != null;
         // Seta visível (modo normal): o botão esquerdo é sempre um toque na seta, e os outros botões não fazem nada.
         // Assim o menu e o jogo recebem o clique da seta, sem disparar tecla do HUD.
@@ -960,7 +965,8 @@ public class MapeadorOverlay {
     private void mostrarPagina(LinearLayout p) {
         for (LinearLayout q : todasPaginas) q.setVisibility(q == p ? View.VISIBLE : View.GONE);
         if (p == paginaPrincipal) atualizarTxtFps();
-        if (p == paginaHud) setEdicao(true); // Editar HUD: já pode mover as bolinhas
+        // Editar HUD (e o gabarito do teclado, que também edita as teclas): as bolinhas precisam receber o toque
+        if (p == paginaHud || p == paginaTeclas) setEdicao(true);
         if (p == paginaPerfil) atualizarPerfis();
         if (p == paginaAjustes) recarregarSeta();   // pega a skin importada, se acabou de importar
         if (p != paginaPerfil) fecharColar();
