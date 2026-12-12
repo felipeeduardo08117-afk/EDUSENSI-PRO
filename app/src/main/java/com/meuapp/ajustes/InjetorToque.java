@@ -20,7 +20,7 @@ public class InjetorToque {
 
     private static final int MAX = 10;
     private static final int ACAO_DOWN = 0, ACAO_UP = 1, ACAO_MOVE = 2;
-    private static final int ACAO_POINTER_DOWN = 5, ACAO_POINTER_UP = 6;
+    private static final int ACAO_POINTER_DOWN = 5, ACAO_POINTER_UP = 6, ACAO_CANCEL = 3;
     private static final String LOG = "/data/local/tmp/injetor_log.txt";
 
     private static Object gerenciador;
@@ -60,7 +60,24 @@ public class InjetorToque {
         }
     }
 
+    // "R": cancela qualquer toque injetado que ainda esteja aberto no sistema
+    private static void resetar() throws Exception {
+        if (n == 0) {
+            ids[0] = 0;
+            xs[0] = 0f;
+            ys[0] = 0f;
+            n = 1;
+        }
+        enviar(ACAO_CANCEL);
+        n = 0;
+        registrar("reset");
+    }
+
     private static void quadro(String[] p) throws Exception {
+        if (p.length >= 1 && p[0].equals("R")) {
+            resetar();
+            return;
+        }
         if (p.length < 2 || !p[0].equals("F")) return;
         int novo = Math.min(MAX, Integer.parseInt(p[1]));
         int[] nIds = new int[novo];
