@@ -163,7 +163,8 @@ public class InjetorToque {
         long agora = SystemClock.uptimeMillis();
         MotionEvent ev = MotionEvent.obtain(tempoBaixo, agora, acao, n, props, coords,
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
-        injetar.invoke(gerenciador, ev, 0);
+        // modo 1 (espera o sistema aceitar): mantém a ordem dos toques e evita cancelar ou piscar quando há várias teclas juntas
+        injetar.invoke(gerenciador, ev, 1);
         ev.recycle();
     }
 
