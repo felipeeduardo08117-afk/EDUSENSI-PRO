@@ -229,7 +229,7 @@ public class MapeadorOverlay {
 
     // Lê os movimentos do mouse com "getevent" (Shizuku) e move a seta na tela
     // TESTE: true = não inicia o leitor do mouse (a seta não se move, mas o clique do mouse fica livre)
-    private static final boolean TESTE_SEM_LEITOR_MOUSE = true;
+    private static final boolean TESTE_SEM_LEITOR_MOUSE = false;
 
     private void iniciarMouse() {
         if (TESTE_SEM_LEITOR_MOUSE) return;
@@ -262,8 +262,8 @@ public class MapeadorOverlay {
                         final int mx = dx, my = dy;
                         dx = 0;
                         dy = 0;
+                        // só a vista usa o movimento; a seta é a real do Android (não é mais desenhada pelo app)
                         tela.post(() -> {
-                            moverSeta(mx, my);
                             if (servico != null) servico.mouseMovido(mx, my);
                         });
                     }
