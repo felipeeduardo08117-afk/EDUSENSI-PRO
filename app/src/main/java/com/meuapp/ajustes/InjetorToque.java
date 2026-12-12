@@ -78,6 +78,11 @@ public class InjetorToque {
             resetar();
             return;
         }
+        // "M acao x y": arraste da seta como EVENTO DE MOUSE (botão esquerdo), não toque. 0=baixo, 2=move, 1=solto
+        if (p.length >= 4 && p[0].equals("M")) {
+            enviarMouse(Integer.parseInt(p[1]), Float.parseFloat(p[2]), Float.parseFloat(p[3]));
+            return;
+        }
         if (p.length < 2 || !p[0].equals("F")) return;
         int novo = Math.min(MAX, Integer.parseInt(p[1]));
         int[] nIds = new int[novo];
@@ -164,6 +169,29 @@ public class InjetorToque {
         MotionEvent ev = MotionEvent.obtain(tempoBaixo, agora, acao, n, props, coords,
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         // modo 0 (assíncrono): é o modo com que o arrastar da seta ficou fluido
+        injetar.invoke(gerenciador, ev, 0);
+        ev.recycle();
+    }
+
+    // Evento de mouse (botão esquerdo pressionado). O sistema é que converte esse fluxo em arraste.
+    private static long mouseTempo = 0;
+
+    private static void enviarMouse(int acao, float x, float y) throws Exception {
+        long agora = SystemClock.uptimeMillis();
+        if (acao == 0) mouseTempo = agora;
+        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[1];
+        props[0] = new MotionEvent.PointerProperties();
+        props[0].id = 0;
+        props[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[1];
+        coords[0] = new MotionEvent.PointerCoords();
+        coords[0].x = x;
+        coords[0].y = y;
+        coords[0].pressure = acao == 1 ? 0f : 1f;
+        coords[0].size = 1f;
+        int botoes = acao == 1 ? 0 : MotionEvent.BUTTON_PRIMARY;
+        MotionEvent ev = MotionEvent.obtain(mouseTempo, agora, acao, 1, props, coords,
+                0, botoes, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0);
         injetar.invoke(gerenciador, ev, 0);
         ev.recycle();
     }
