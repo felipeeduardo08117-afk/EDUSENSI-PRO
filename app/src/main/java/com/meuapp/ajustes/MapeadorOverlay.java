@@ -126,9 +126,10 @@ public class MapeadorOverlay {
     private Process processoMouse;
     private volatile boolean lendoMouse = false;
     private LinearLayout setaTile;
-    private View captura;                       // janela que captura o mouse no modo jogo (não recebe toque)
+    private CapturaView captura;                // janela que captura o mouse enquanto o ponteiro virtual está ligado
     private WindowManager.LayoutParams capturaPar;
-    private boolean capturando = false;
+    private boolean capturando = false;         // o mouse real está capturado agora
+    private boolean querCaptura = false;        // o ponteiro virtual está ligado: a captura deve ficar ativa
     private volatile boolean capturandoSuspensao = false;   // próxima tecla/botão vira a tecla de suspender
     private LinearLayout suspenderTile, setaModoTile;
     private boolean modoCamera = false;   // espelha o modo do serviço: seta presa no Vista
@@ -176,17 +177,15 @@ public class MapeadorOverlay {
             MapeadorService.origemY = onde[1];
         });
 
-        // Seta virtual por cima da real: janela própria que NÃO recebe toque (não bloqueia as teclas)
+        // Seta virtual: janela de tela inteira, transparente, que NÃO recebe toque (o toque passa por ela)
         seta = new MouseSeta(servico);
-        setaPar = parametros(tamanhoSetaPx(), tamanhoSetaPx(), BASE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        setaPar = parametros(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                BASE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
         setaPar.gravity = Gravity.TOP | Gravity.START;
         android.util.DisplayMetrics dmSeta = servico.getResources().getDisplayMetrics();
-        setaX = dmSeta.widthPixels / 2f;
+        setaX = dmSeta.widthPixels / 2f;          // começa no centro, como o GG
         setaY = dmSeta.heightPixels / 2f;
-        setaPar.x = (int) setaX;
-        setaPar.y = (int) setaY;
         recarregarSeta();
-        janelas.addView(seta, setaPar);
 
         menuRaiz = new LinearLayout(servico);
         menuRaiz.setOrientation(LinearLayout.VERTICAL);
@@ -203,19 +202,47 @@ public class MapeadorOverlay {
         janelas.addView(menuRaiz, menuPar);
         aplicarVisual();
 
-        modoCamera = false;   // sem seta virtual: o mouse real é usado; o leitor só move a câmera no modo suspenso
-        // Captura do mouse: fica com o foco e esconde a seta real no modo jogo
-        captura = new View(servico);
-        capturaPar = parametros(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-                (BASE & ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        modoCamera = false;
+        // Captura do mouse: esconde a seta real e entrega só o movimento para a seta virtual
+        captura = new CapturaView(servico);
+        capturaPar = parametros(1, 1, BASE & ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
         capturaPar.gravity = Gravity.TOP | Gravity.START;
         janelas.addView(captura, capturaPar);
         captura.setOnCapturedPointerListener((v, ev) -> {
             capturarMouse(ev);
             return true;
         });
+
+        // A seta fica por cima de tudo (menu incluso), mas não recebe toque
+        janelas.addView(seta, setaPar);
         atualizarCaptura();
         iniciarMouse();
+    }
+
+    // Janela de captura: pointer capture só funciona quando a janela tem foco.
+    // Então pede a captura assim que o sistema der o foco a ela.
+    private class CapturaView extends View {
+        CapturaView(Context c) {
+            super(c);
+        }
+
+        @Override
+        public void onWindowFocusChanged(boolean temFoco) {
+            super.onWindowFocusChanged(temFoco);
+            if (temFoco) pedirCaptura();
+        }
+    }
+
+    private void pedirCaptura() {
+        if (captura == null || !querCaptura || capturando) return;
+        try {
+            captura.requestFocus();
+            captura.requestPointerCapture();
+            capturando = true;
+        } catch (IllegalStateException erro) {
+            // ainda sem foco de janela; tenta de novo quando o foco chegar
+        }
     }
 
     void remover() {
@@ -264,21 +291,21 @@ public class MapeadorOverlay {
     // Fora disso (HUD escondido ou menu aberto): o mouse real volta ao normal.
     private void atualizarCaptura() {
         if (captura == null || capturaPar == null || seta == null || setaPar == null) return;
-        boolean jogo = !ocultos && !cartaoAberto() && setaVisivel();
+        boolean virtual = !ocultos && setaVisivel();   // ponteiro virtual ligado (vale também com o menu aberto)
         try {
-            if (jogo && !capturando) {
+            if (virtual && !querCaptura) {
+                querCaptura = true;
                 capturaPar.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
                 janelas.updateViewLayout(captura, capturaPar);
-                captura.requestFocus();
-                captura.requestPointerCapture();
-                capturando = true;
-            } else if (!jogo && capturando) {
-                captura.releasePointerCapture();
+                captura.post(this::pedirCaptura);   // se a janela já tinha foco, pede agora
+            } else if (!virtual && querCaptura) {
+                querCaptura = false;
+                if (capturando) captura.releasePointerCapture();
+                capturando = false;
                 capturaPar.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
                 janelas.updateViewLayout(captura, capturaPar);
-                capturando = false;
             }
-            seta.setVisibility(jogo ? View.VISIBLE : View.GONE);
+            seta.setVisibility(virtual && !modoCamera ? View.VISIBLE : View.GONE);
         } catch (IllegalArgumentException | IllegalStateException erro) {
             // janela ainda não pronta ou já removida
         }
@@ -297,8 +324,9 @@ public class MapeadorOverlay {
             if (ev.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL) != 0) botaoMouseRecebido("REL_WHEEL", true);
             return;
         }
-        int dx = Math.round(ev.getX());
-        int dy = Math.round(ev.getY());
+        // movimento com decimais: nada se perde nos movimentos lentos
+        float dx = ev.getAxisValue(android.view.MotionEvent.AXIS_RELATIVE_X);
+        float dy = ev.getAxisValue(android.view.MotionEvent.AXIS_RELATIVE_Y);
         if (dx != 0 || dy != 0) {
             moverSeta(dx, dy);
             if (servico != null) servico.mouseMovido(dx, dy);
@@ -396,10 +424,13 @@ public class MapeadorOverlay {
                 return;
             }
         }
-        // botão esquerdo sem tecla mapeada: vira um toque na posição da seta virtual (o jogo aceita toque)
-        if (nome.equals("BTN_MOUSE") && servico != null && seta != null
-                && prefs.getString(MapeadorService.PREFIXO + MapeadorService.codigoDoBotao(nome), null) == null) {
-            servico.cliqueVirtual(baixo, setaX, setaY);
+        // botão esquerdo sem tecla mapeada: vira um toque na posição da seta virtual (o jogo aceita toque).
+        // Os outros botões seguem o mapeamento normal (só fazem algo se tiverem tecla no HUD).
+        int codigoBotao = MapeadorService.codigoDoBotao(nome);
+        if (codigoBotao == MapeadorService.MOUSE_1 && servico != null && seta != null && !modoCamera
+                && prefs.getString(MapeadorService.PREFIXO + codigoBotao, null) == null) {
+            servico.cliqueVirtualBotao(codigoBotao - MapeadorService.MOUSE_1, baixo,
+                    setaX - MapeadorService.origemX, setaY - MapeadorService.origemY);
             return;
         }
         if (servico != null) servico.mouseBotao(nome, baixo);
@@ -441,68 +472,55 @@ public class MapeadorOverlay {
     }
 
     // Chamado pelo serviço ao suspender: a seta vai para o Vista e fica presa lá
+    // Suspenso (Vista): a seta some e o mouse gira a câmera; o ponto do Vista fica pressionado na tela.
+    // Ao voltar, a seta reaparece no ponto do Vista.
     void modoCamera(boolean on) {
         modoCamera = on;
-        if (!on || seta == null || setaPar == null) return;
-        String v = prefs.getString("vista", null);
-        if (v == null) return;
-        String[] p = v.split("\\|");
-        if (p.length < 2) return;
-        try {
-            setaX = Float.parseFloat(p[0]);
-            setaY = Float.parseFloat(p[1]);
-        } catch (NumberFormatException erro) {
-            return;
+        if (on) {
+            String v = prefs.getString("vista", null);
+            if (v != null) {
+                String[] p = v.split("\\|");
+                if (p.length >= 2) {
+                    try {
+                        setaX = Float.parseFloat(p[0]);
+                        setaY = Float.parseFloat(p[1]);
+                    } catch (NumberFormatException erro) {
+                        // mantém a posição atual
+                    }
+                }
+            }
         }
-        setaPar.x = (int) setaX;
-        setaPar.y = (int) setaY;
-        try {
-            janelas.updateViewLayout(seta, setaPar);
-        } catch (IllegalArgumentException jaRemovida) {
-            // a janela já foi removida
-        }
+        atualizarCaptura();   // a captura continua (o mouse ainda gira a câmera); só a seta some/aparece
     }
 
-    // A seta aparece se estiver ligada e o modo for Virtual (no modo Banda só a real é usada)
+    // O ponteiro virtual aparece se estiver ligado (ícone de ponteiro em Ajustes) e o HUD não estiver escondido
     private boolean setaVisivel() {
-        return prefs.getBoolean("seta_mouse", true) && !"real".equals(prefs.getString("seta_modo", "virtual"));
+        return prefs.getBoolean("seta_mouse", true);
     }
 
-    private String textoModoSeta() {
-        return "real".equals(prefs.getString("seta_modo", "virtual"))
-                ? "Banda: só a seta real (sem virtual)" : "GG: seta virtual segue o mouse";
-    }
-
-    private void moverSeta(int dx, int dy) {
-        if (!capturando || seta == null || setaPar == null || modoCamera) return;
+    // Move a seta pelo movimento do mouse (decimal, sem atraso extra: só desenha de novo)
+    private void moverSeta(float dx, float dy) {
+        if (!capturando || seta == null || modoCamera) return;
         float k = prefs.getInt("seta_vel", 100) / 100f;   // velocidade ajustável em Ajustes
-        setaX = Math.max(0, Math.min(telaLarg - tamanhoSetaPx(), setaX + dx * k));
-        setaY = Math.max(0, Math.min(telaAlt - tamanhoSetaPx(), setaY + dy * k));
-        setaPar.x = (int) setaX;
-        setaPar.y = (int) setaY;
-        try {
-            janelas.updateViewLayout(seta, setaPar);
-        } catch (IllegalArgumentException jaRemovida) {
-            // a janela já foi removida
-        }
+        float tam = tamanhoSetaPx();
+        setaX = Math.max(0, Math.min(telaLarg - tam, setaX + dx * k));
+        setaY = Math.max(0, Math.min(telaAlt - tam, setaY + dy * k));
+        seta.invalidate();
         // se o botão esquerdo está apertado, o toque acompanha a seta virtual
-        if (servico != null) servico.atualizarClique(setaX, setaY);
+        if (servico != null) {
+            servico.atualizarClique(setaX - MapeadorService.origemX, setaY - MapeadorService.origemY);
+        }
     }
 
     private String textoSeta() {
         return prefs.getBoolean("seta_mouse", true)
-                ? "Ligada: segue o mouse conectado (precisa do Shizuku)" : "Desligada";
+                ? "Ligado: a seta real some e a virtual segue o mouse" : "Desligado: usa a seta real";
     }
 
     private void alternarSeta() {
         boolean ligada = !prefs.getBoolean("seta_mouse", true);
         prefs.edit().putBoolean("seta_mouse", ligada).apply();
-        if (ligada) {
-            if (seta != null) seta.setVisibility(setaVisivel() ? View.VISIBLE : View.GONE);
-            iniciarMouse();
-        } else {
-            pararMouse();
-        }
+        atualizarCaptura();
         if (setaTile != null) ((TextView) setaTile.getChildAt(1)).setText(textoSeta());
     }
 
@@ -511,18 +529,11 @@ public class MapeadorOverlay {
     }
 
     private int corSeta() {
-        return prefs.getInt("seta_cor", 0xFFFFFFFF);
+        return prefs.getInt("seta_cor", 0xFFFF1A1A);
     }
 
     private void aplicarTamanhoSeta() {
-        if (seta == null || setaPar == null) return;
-        setaPar.width = setaPar.height = tamanhoSetaPx();
-        try {
-            janelas.updateViewLayout(seta, setaPar);
-        } catch (IllegalArgumentException jaRemovida) {
-            // a janela já foi removida
-        }
-        seta.invalidate();
+        if (seta != null) seta.invalidate();
     }
 
     // Carrega a skin PNG importada (se houver) e redesenha a seta
@@ -559,7 +570,7 @@ public class MapeadorOverlay {
         linhaCorSeta.removeAllViews();
         linhaCorSeta.addView(texto("Cor do ponteiro", 13, Color.WHITE, Typeface.BOLD),
                 new LinearLayout.LayoutParams(0, -2, 1f));
-        int[] cores = {0xFFFFFFFF, 0xFFFF1A1A, 0xFFFFD21A, 0xFF1AFF6A, 0xFF000000};
+        int[] cores = {0xFFFF1A1A, 0xFFFFFFFF, 0xFFFFD21A};   // vermelho, branco e amarelo
         for (final int cor : cores) {
             View bolinha = new View(servico);
             GradientDrawable g = oval(cor);
@@ -585,15 +596,21 @@ public class MapeadorOverlay {
 
         MouseSeta(Context c) {
             super(c);
+            setWillNotDraw(false);
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
+            // a janela ocupa a tela toda: desenha a seta na posição atual (sem mover janela)
+            int tam = tamanhoSetaPx();
+            canvas.save();
+            canvas.translate(setaX, setaY);
             if (skin != null) {
-                canvas.drawBitmap(skin, null, new Rect(0, 0, getWidth(), getHeight()), pincel);
+                canvas.drawBitmap(skin, null, new Rect(0, 0, tam, tam), pincel);
+                canvas.restore();
                 return;
             }
-            float h = getHeight();
+            float h = tam;
             caminho.reset();
             caminho.moveTo(0, 0);
             caminho.lineTo(0, h * 0.82f);
@@ -611,6 +628,7 @@ public class MapeadorOverlay {
             pincel.setStrokeWidth(d * 1.5f);
             pincel.setColor(0xFFFF1A1A);
             canvas.drawPath(caminho, pincel);
+            canvas.restore();
         }
     }
 
@@ -867,6 +885,15 @@ public class MapeadorOverlay {
                 11, 0xFF8A8A99, Typeface.NORMAL));
 
         paginaAjustes = pagina("Ajustes", paginaPrincipal, c);
+        // Ponteiro: a seta virtual (usada no jogo, no menu e na edição do HUD)
+        setaTile = tile("Ícone de ponteiro", textoSeta(), this::alternarSeta);
+        paginaAjustes.addView(setaTile);
+        paginaAjustes.addView(linhaNum("Velocidade do ponteiro (%)", 10, 300, 10, 0, numPref("seta_vel", 100),
+                m -> { }));
+        paginaAjustes.addView(linhaNum("Tamanho do ponteiro (dp)", 12, 60, 1, 0, numPref("seta_tam", 26),
+                m -> aplicarTamanhoSeta()));
+        paginaAjustes.addView(texto("Cor do ponteiro", 13, Color.WHITE, Typeface.BOLD));
+        paginaAjustes.addView(novaLinhaCores());
         paginaAjustes.addView(linhaNum("Opacidade do menu (%)", 0, 100, 1, 0, numPref("op_menu", 95),
                 m -> aplicarVisual()));
         paginaAjustes.addView(linhaNum("Opacidade dos botões (%)", 0, 100, 1, 0, numPref("op_botoes", 90),
