@@ -420,20 +420,6 @@ public class MapeadorService extends AccessibilityService {
     private static final int ID_BOTAO_BASE = -10;
 
     void cliqueVirtualBotao(int indice, boolean baixo, float x, float y) {
-        // Clique esquerdo da seta: vira um dedo fixo no injetor (Shizuku), igual à vista.
-        // O injetor lê o mouse em tempo real e move esse dedo; aqui só pressionamos ou soltamos.
-        if (indice == 0 && escritor != null) {
-            if (baixo) {
-                float dens = getResources().getDisplayMetrics().density;
-                float kx = prefs.getInt("seta_vel", 100) / 100f;
-                // área circular enorme = sem borda: o dedo segue o mouse sem reancorar
-                escrever("V 1 " + (x + origemX) + " " + (y + origemY) + " " + kx + " " + kx
-                        + " 100000 0 " + (6 * dens) + "\n");
-            } else {
-                escrever("V 0\n");
-            }
-            return;
-        }
         int id = ID_BOTAO_BASE - indice;
         if (baixo) {
             dedos.put(id, new Dedo(x, y));
