@@ -126,6 +126,9 @@ public class MapeadorOverlay {
     private Process processoMouse;
     private volatile boolean lendoMouse = false;
     private LinearLayout setaTile;
+    private View captura;                       // janela que captura o mouse no modo jogo (não recebe toque)
+    private WindowManager.LayoutParams capturaPar;
+    private boolean capturando = false;
     private volatile boolean capturandoSuspensao = false;   // próxima tecla/botão vira a tecla de suspender
     private LinearLayout suspenderTile, setaModoTile;
     private boolean modoCamera = false;   // espelha o modo do serviço: seta presa no Vista
@@ -173,6 +176,18 @@ public class MapeadorOverlay {
             MapeadorService.origemY = onde[1];
         });
 
+        // Seta virtual por cima da real: janela própria que NÃO recebe toque (não bloqueia as teclas)
+        seta = new MouseSeta(servico);
+        setaPar = parametros(tamanhoSetaPx(), tamanhoSetaPx(), BASE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        setaPar.gravity = Gravity.TOP | Gravity.START;
+        android.util.DisplayMetrics dmSeta = servico.getResources().getDisplayMetrics();
+        setaX = dmSeta.widthPixels / 2f;
+        setaY = dmSeta.heightPixels / 2f;
+        setaPar.x = (int) setaX;
+        setaPar.y = (int) setaY;
+        recarregarSeta();
+        janelas.addView(seta, setaPar);
+
         menuRaiz = new LinearLayout(servico);
         menuRaiz.setOrientation(LinearLayout.VERTICAL);
         botaoE = criarBotaoE();
@@ -189,6 +204,17 @@ public class MapeadorOverlay {
         aplicarVisual();
 
         modoCamera = false;   // sem seta virtual: o mouse real é usado; o leitor só move a câmera no modo suspenso
+        // Captura do mouse: fica com o foco e esconde a seta real no modo jogo
+        captura = new View(servico);
+        capturaPar = parametros(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                (BASE & ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        capturaPar.gravity = Gravity.TOP | Gravity.START;
+        janelas.addView(captura, capturaPar);
+        captura.setOnCapturedPointerListener((v, ev) -> {
+            capturarMouse(ev);
+            return true;
+        });
+        atualizarCaptura();
         iniciarMouse();
     }
 
@@ -197,6 +223,12 @@ public class MapeadorOverlay {
         mostrando = false;
         pararMouse();
         try {
+            if (captura != null) {
+                if (capturando) captura.releasePointerCapture();
+                janelas.removeView(captura);
+            }
+            captura = null;
+            capturando = false;
             if (seta != null) janelas.removeView(seta);
             seta = null;
             if (camada != null) janelas.removeView(camada);
@@ -220,16 +252,75 @@ public class MapeadorOverlay {
         if (camada == null || menuRaiz == null) return;
         ocultos = !ocultos;
         int v = ocultos ? View.INVISIBLE : View.VISIBLE;
-        camada.setVisibility(v);
-        menuRaiz.setVisibility(v);
-        if (seta != null) seta.setVisibility(v);
+        camada.setVisibility(v);   // o botão E e o menu continuam, para você poder usar o mouse real
+        atualizarCaptura();
+    }
+
+    private boolean cartaoAberto() {
+        return cartao != null && cartao.getVisibility() == View.VISIBLE;
+    }
+
+    // Modo jogo (HUD mostrado, menu fechado, seta virtual ligada): captura o mouse e esconde a seta real.
+    // Fora disso (HUD escondido ou menu aberto): o mouse real volta ao normal.
+    private void atualizarCaptura() {
+        if (captura == null || capturaPar == null || seta == null || setaPar == null) return;
+        boolean jogo = !ocultos && !cartaoAberto() && setaVisivel();
+        try {
+            if (jogo && !capturando) {
+                capturaPar.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                janelas.updateViewLayout(captura, capturaPar);
+                captura.requestFocus();
+                captura.requestPointerCapture();
+                capturando = true;
+            } else if (!jogo && capturando) {
+                captura.releasePointerCapture();
+                capturaPar.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                janelas.updateViewLayout(captura, capturaPar);
+                capturando = false;
+            }
+            seta.setVisibility(jogo ? View.VISIBLE : View.GONE);
+        } catch (IllegalArgumentException | IllegalStateException erro) {
+            // janela ainda não pronta ou já removida
+        }
+    }
+
+    // Eventos do mouse capturado: movimento vira a seta virtual (e a vista); botões viram toque ou tecla
+    private void capturarMouse(android.view.MotionEvent ev) {
+        int acao = ev.getActionMasked();
+        if (acao == android.view.MotionEvent.ACTION_BUTTON_PRESS
+                || acao == android.view.MotionEvent.ACTION_BUTTON_RELEASE) {
+            String nome = nomeBotaoAndroid(ev.getActionButton());
+            if (!nome.isEmpty()) botaoMouseRecebido(nome, acao == android.view.MotionEvent.ACTION_BUTTON_PRESS);
+            return;
+        }
+        if (acao == android.view.MotionEvent.ACTION_SCROLL) {
+            if (ev.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL) != 0) botaoMouseRecebido("REL_WHEEL", true);
+            return;
+        }
+        int dx = Math.round(ev.getX());
+        int dy = Math.round(ev.getY());
+        if (dx != 0 || dy != 0) {
+            moverSeta(dx, dy);
+            if (servico != null) servico.mouseMovido(dx, dy);
+        }
+    }
+
+    private static String nomeBotaoAndroid(int b) {
+        switch (b) {
+            case android.view.MotionEvent.BUTTON_PRIMARY: return "BTN_MOUSE";
+            case android.view.MotionEvent.BUTTON_SECONDARY: return "BTN_RIGHT";
+            case android.view.MotionEvent.BUTTON_TERTIARY: return "BTN_MIDDLE";
+            case android.view.MotionEvent.BUTTON_BACK: return "BTN_SIDE";
+            case android.view.MotionEvent.BUTTON_FORWARD: return "BTN_EXTRA";
+            default: return "";
+        }
     }
 
     // ---------- Seta do mouse ----------
 
     // Lê os movimentos do mouse com "getevent" (Shizuku) e move a seta na tela
     // TESTE: true = não inicia o leitor do mouse (a seta não se move, mas o clique do mouse fica livre)
-    private static final boolean TESTE_SEM_LEITOR_MOUSE = false;
+    private static final boolean TESTE_SEM_LEITOR_MOUSE = true;   // o mouse agora vem pela captura
 
     private void iniciarMouse() {
         if (TESTE_SEM_LEITOR_MOUSE) return;
@@ -305,6 +396,12 @@ public class MapeadorOverlay {
                 return;
             }
         }
+        // botão esquerdo sem tecla mapeada: vira um toque na posição da seta virtual (o jogo aceita toque)
+        if (nome.equals("BTN_MOUSE") && servico != null && seta != null
+                && prefs.getString(MapeadorService.PREFIXO + MapeadorService.codigoDoBotao(nome), null) == null) {
+            servico.cliqueVirtual(baixo, setaX, setaY);
+            return;
+        }
         if (servico != null) servico.mouseBotao(nome, baixo);
     }
 
@@ -377,7 +474,7 @@ public class MapeadorOverlay {
     }
 
     private void moverSeta(int dx, int dy) {
-        if (!lendoMouse || seta == null || setaPar == null || modoCamera) return;
+        if (!capturando || seta == null || setaPar == null || modoCamera) return;
         float k = prefs.getInt("seta_vel", 100) / 100f;   // velocidade ajustável em Ajustes
         setaX = Math.max(0, Math.min(telaLarg - tamanhoSetaPx(), setaX + dx * k));
         setaY = Math.max(0, Math.min(telaAlt - tamanhoSetaPx(), setaY + dy * k));
@@ -388,6 +485,8 @@ public class MapeadorOverlay {
         } catch (IllegalArgumentException jaRemovida) {
             // a janela já foi removida
         }
+        // se o botão esquerdo está apertado, o toque acompanha a seta virtual
+        if (servico != null) servico.atualizarClique(setaX, setaY);
     }
 
     private String textoSeta() {
@@ -625,6 +724,7 @@ public class MapeadorOverlay {
         cartao.setVisibility(abrir ? View.VISIBLE : View.GONE);
         if (abrir) mostrarPagina(paginaPrincipal);
         atualizarMenu();
+        atualizarCaptura();
     }
 
     private LinearLayout criarCartao() {
