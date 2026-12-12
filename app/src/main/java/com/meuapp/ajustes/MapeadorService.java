@@ -376,6 +376,7 @@ public class MapeadorService extends AccessibilityService {
                         "CLASSPATH=" + apk + " app_process /system/bin com.meuapp.ajustes.InjetorToque");
                 shell = p;
                 escritor = new BufferedWriter(new OutputStreamWriter(p.getOutputStream()));
+                escrever("R\n");
             } catch (Exception erro) {
                 derrubarInjecao();
             } finally {
@@ -397,6 +398,31 @@ public class MapeadorService extends AccessibilityService {
         slotDe.clear();
         for (int i = 0; i < slotUsado.length; i++) slotUsado[i] = false;
         ultimoQuadro = "";
+    }
+
+    // ---------- Clique do mouse pela seta virtual ----------
+    private static final int ID_CLIQUE = -2;
+
+    void cliqueVirtual(boolean baixo, float x, float y) {
+        if (baixo) {
+            dedos.put(ID_CLIQUE, new Dedo(x, y));
+            agendarTick();
+        } else {
+            Dedo d = dedos.get(ID_CLIQUE);
+            if (d != null) {
+                d.solto = true;
+                agendarTick();
+            }
+        }
+    }
+
+    void atualizarClique(float x, float y) {
+        Dedo d = dedos.get(ID_CLIQUE);
+        if (d != null && !d.solto) {
+            d.x = x;
+            d.y = y;
+            agendarTick();
+        }
     }
 
     // ---------- Shizuku: envio de quadros ----------
@@ -484,10 +510,9 @@ public class MapeadorService extends AccessibilityService {
     // Levanta todos os dedos na hora (ao fechar o mapeador ou parar o serviço).
     private void liberarTudoInjecao() {
         if (escritor == null) return;
-        if (!ultimoQuadro.equals("F 0")) {
-            ultimoQuadro = "F 0";
-            escrever("F 0\n");
-        }
+        ultimoQuadro = "F 0";
+        escrever("F 0\n");
+        escrever("R\n");
         slotDe.clear();
         for (int i = 0; i < slotUsado.length; i++) slotUsado[i] = false;
     }
