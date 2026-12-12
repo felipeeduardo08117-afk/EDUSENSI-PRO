@@ -746,6 +746,7 @@ public class MapeadorService extends AccessibilityService {
     private static final int ID_VISTA_BASE = 3000000;
     private int idVista = ID_VISTA_BASE;
     private boolean vistaEmCurso = false;
+    private boolean vistaReiniciando = false;   // o toque da vista foi solto na borda e será reaberto no centro
     private boolean modoCamera = false;
     private float vistaOx, vistaOy, vistaX, vistaY;
 
@@ -781,6 +782,11 @@ public class MapeadorService extends AccessibilityService {
         if (!modoCamera) return;
         String v = prefs.getString("vista", null);
         if (v == null) return;
+        if (vistaReiniciando) {
+            // o toque antigo ainda está sendo levantado: espera ele sair antes de apertar de novo (senão vira movimento)
+            if (dedos.containsKey(idVista)) return;
+            vistaReiniciando = false;
+        }
         if (!vistaEmCurso) iniciarVista(v);
         if (!vistaEmCurso) return;
         float kx = prefs.getInt("vista_sensx", 100) / 100f;
@@ -788,12 +794,11 @@ public class MapeadorService extends AccessibilityService {
         float nx = vistaX + dx * kx;
         float ny = vistaY + dy * ky;
         float raio = 110 * getResources().getDisplayMetrics().density;
-        // passou do limite: o ponto fica preso na borda do círculo (sem soltar e apertar de novo, que tremia)
-        double distancia = Math.hypot(nx - vistaOx, ny - vistaOy);
-        if (distancia > raio) {
-            float f = (float) (raio / distancia);
-            nx = vistaOx + (nx - vistaOx) * f;
-            ny = vistaOy + (ny - vistaOy) * f;
+        // passou da borda: solta e aperta de novo no centro, sem limite de giro
+        if (Math.hypot(nx - vistaOx, ny - vistaOy) > raio) {
+            soltarVista();
+            vistaReiniciando = true;
+            return;
         }
         vistaX = nx;
         vistaY = ny;
@@ -814,6 +819,7 @@ public class MapeadorService extends AccessibilityService {
         modoCamera = !modoCamera;
         if (!modoCamera) {
             soltarVista();
+            vistaReiniciando = false;
         } else {
             // o ponto do Vista fica pressionado na tela desde já, e o mouse gira a partir dele
             String v = prefs.getString("vista", null);
