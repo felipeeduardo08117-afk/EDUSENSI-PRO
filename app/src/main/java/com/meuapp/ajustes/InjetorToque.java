@@ -89,20 +89,7 @@ public class InjetorToque {
             nY[i] = Float.parseFloat(p[4 + i * 3]);
         }
 
-        // 1) quem saiu da lista é levantado (de trás para frente, para não bagunçar os índices)
-        for (int i = n - 1; i >= 0; i--) {
-            if (indice(nIds, novo, ids[i]) < 0) {
-                if (n == 1) {
-                    enviar(ACAO_UP);
-                    n = 0;
-                } else {
-                    enviar(ACAO_POINTER_UP | (i << 8));
-                    remover(i);
-                }
-            }
-        }
-
-        // 2) quem entrou na lista é colocado no chão
+        // 1) quem entrou na lista é colocado no chão PRIMEIRO (troca de toque sem buraco: o novo entra antes do antigo sair)
         for (int i = 0; i < novo; i++) {
             if (indice(ids, n, nIds[i]) < 0 && n < MAX) {
                 ids[n] = nIds[i];
@@ -114,6 +101,19 @@ public class InjetorToque {
                     enviar(ACAO_DOWN);
                 } else {
                     enviar(ACAO_POINTER_DOWN | ((n - 1) << 8));
+                }
+            }
+        }
+
+        // 2) quem saiu da lista é levantado (de trás para frente, para não bagunçar os índices)
+        for (int i = n - 1; i >= 0; i--) {
+            if (indice(nIds, novo, ids[i]) < 0) {
+                if (n == 1) {
+                    enviar(ACAO_UP);
+                    n = 0;
+                } else {
+                    enviar(ACAO_POINTER_UP | (i << 8));
+                    remover(i);
                 }
             }
         }
@@ -163,8 +163,8 @@ public class InjetorToque {
         long agora = SystemClock.uptimeMillis();
         MotionEvent ev = MotionEvent.obtain(tempoBaixo, agora, acao, n, props, coords,
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
-        // modo 1 (espera o sistema aceitar): mantém a ordem dos toques e evita cancelar ou piscar quando há várias teclas juntas
-        injetar.invoke(gerenciador, ev, 1);
+        // modo 0 (assíncrono): é o modo com que o arrastar da seta ficou fluido
+        injetar.invoke(gerenciador, ev, 0);
         ev.recycle();
     }
 
