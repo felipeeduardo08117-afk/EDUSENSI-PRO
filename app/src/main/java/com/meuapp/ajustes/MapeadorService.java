@@ -780,36 +780,20 @@ public class MapeadorService extends AccessibilityService {
         }
 
         // 500 = movimento 1:1 com o mouse (ponto de referência). Valores menores ficam mais pesados e lentos.
-        float kx = prefs.getInt("vista_sensx", 500) / 500f;
-        float ky = prefs.getInt("vista_sensy", 500) / 500f;
+        // sensibilidade linear, sem aceleração: 1000 = o dedo anda o mesmo que o mouse; 500 = metade
+        float kx = prefs.getInt("vista_sensx", 500) / 1000f;
+        float ky = prefs.getInt("vista_sensy", 500) / 1000f;
 
         android.graphics.Point real = new android.graphics.Point();
         ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(real);
 
-        float nx = vistaX + dx * kx;
-        float ny = vistaY + dy * ky;
-        // área de contato invisível: quadrado centrado no ponto da vista (44% da largura e da altura da tela).
-        // Maior = menos trocas de dedo. A velocidade continua vindo da sensibilidade.
-        float meiaW = 0.22f * real.x, meiaH = 0.22f * real.y;
+        // sem área, sem troca de dedo e sem limite no meio da tela: o dedo anda com o mouse
+        // e só para na borda física da tela (igual à seta)
         float margem = 12 * getResources().getDisplayMetrics().density;
-        boolean fora = nx < vistaOx - meiaW || nx > vistaOx + meiaW
-                || ny < vistaOy - meiaH || ny > vistaOy + meiaH
-                || nx < margem || ny < margem || nx > real.x - margem || ny > real.y - margem;
-        if (fora) {
-            // chegou na borda da tela: o dedo antigo sai e um novo desce no ponto da vista, no mesmo quadro.
-            // O giro continua, sem parar e sem barreira.
-            d.solto = true;
-            idVista++;
-            dedos.put(idVista, new Dedo(vistaOx, vistaOy));
-            vistaX = vistaOx;
-            vistaY = vistaOy;
-            enviarAgora();
-            return;
-        }
-        vistaX = nx;
-        vistaY = ny;
-        d.x = nx;
-        d.y = ny;
+        vistaX = Math.max(margem, Math.min(real.x - margem, vistaX + dx * kx));
+        vistaY = Math.max(margem, Math.min(real.y - margem, vistaY + dy * ky));
+        d.x = vistaX;
+        d.y = vistaY;
         enviarAgora();
     }
 
