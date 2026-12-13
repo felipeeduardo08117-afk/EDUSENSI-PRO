@@ -776,10 +776,24 @@ public class MapeadorService extends AccessibilityService {
         android.graphics.Point real = new android.graphics.Point();
         ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(real);
 
-        vistaX = Math.max(0, Math.min(real.x - 1, vistaX + dx * kx));
-        vistaY = Math.max(0, Math.min(real.y - 1, vistaY + dy * ky));
-        d.x = vistaX;
-        d.y = vistaY;
+        float nx = vistaX + dx * kx;
+        float ny = vistaY + dy * ky;
+        float margem = 12 * getResources().getDisplayMetrics().density;
+        if (nx < margem || ny < margem || nx > real.x - margem || ny > real.y - margem) {
+            // chegou na borda da tela: o dedo antigo sai e um novo desce no ponto da vista, no mesmo quadro.
+            // O giro continua, sem parar e sem barreira.
+            d.solto = true;
+            idVista++;
+            dedos.put(idVista, new Dedo(vistaOx, vistaOy));
+            vistaX = vistaOx;
+            vistaY = vistaOy;
+            enviarAgora();
+            return;
+        }
+        vistaX = nx;
+        vistaY = ny;
+        d.x = nx;
+        d.y = ny;
         enviarAgora();
     }
 
@@ -846,15 +860,26 @@ public class MapeadorService extends AccessibilityService {
         return super.onUnbind(intent);
     }
 
+    private final Runnable fecharSeFora = () -> {
+        if (overlay != null) fecharOverlay();
+    };
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent evento) {
         if (overlay == null || evento.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence janela = evento.getPackageName();
         if (janela == null) return;
         String pkg = janela.toString();
-        if (pkg.equals(pacoteAberto) || pkg.equals(getPackageName())) return;
-        if (pkg.contains("systemui") || pkg.contains("inputmethod") || pkg.contains("keyboard")) return;
-        fecharOverlay();
+        // o jogo voltou à frente: cancela qualquer fechamento pendente
+        if (pkg.equals(pacoteAberto) || pkg.equals(getPackageName())) {
+            handler.removeCallbacks(fecharSeFora);
+            return;
+        }
+        if (pkg.contains("systemui") || pkg.contains("inputmethod") || pkg.contains("keyboard")
+                || pkg.contains("capture") || pkg.contains("screenshot") || pkg.contains("toolbar")) return;
+        // só fecha se a outra janela continuar na frente por um tempo (print, notificação e pop-up passam rápido)
+        handler.removeCallbacks(fecharSeFora);
+        handler.postDelayed(fecharSeFora, 2500);
     }
 
     @Override
