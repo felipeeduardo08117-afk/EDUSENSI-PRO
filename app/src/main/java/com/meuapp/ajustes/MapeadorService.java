@@ -770,8 +770,9 @@ public class MapeadorService extends AccessibilityService {
         Dedo d = dedos.get(idVista);
         if (d == null || d.solto) return;
 
-        float kx = prefs.getInt("vista_sensx", 100) / 100f;
-        float ky = prefs.getInt("vista_sensy", 100) / 100f;
+        // 500 = movimento 1:1 com o mouse (ponto de referência). Valores menores ficam mais pesados e lentos.
+        float kx = prefs.getInt("vista_sensx", 500) / 500f;
+        float ky = prefs.getInt("vista_sensy", 500) / 500f;
 
         android.graphics.Point real = new android.graphics.Point();
         ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(real);
