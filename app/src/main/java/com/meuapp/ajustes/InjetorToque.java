@@ -206,8 +206,15 @@ public class InjetorToque {
         return -1;
     }
 
-    private static int slotLivre() {
-        for (int s = 0; s < MAX; s++) if (slotId[s] < 0) return s;
+    // Faixa de slots de cada motor: toques normais 0-7, vista 8-9 (alterna para o re-ancoramento), seta 9
+    private static int[] faixa(int id) {
+        if (id == -2) return new int[]{9, 9};
+        if (id >= 3000000) return new int[]{8, 9};
+        return new int[]{0, 7};
+    }
+
+    private static int slotLivre(int lo, int hi) {
+        for (int s = lo; s <= hi; s++) if (slotId[s] < 0) return s;
         return -1;
     }
 
@@ -218,7 +225,8 @@ public class InjetorToque {
         // 1) dedo novo ganha um slot e encosta primeiro
         for (int i = 0; i < novo; i++) {
             if (slotDe(nIds[i]) >= 0) continue;
-            int s = slotLivre();
+            int[] f = faixa(nIds[i]);
+            int s = slotLivre(f[0], f[1]);
             if (s < 0) continue;
             slotId[s] = nIds[i];
             int[] p = converter(nX[i], nY[i]);
