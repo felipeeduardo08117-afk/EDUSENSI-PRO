@@ -524,8 +524,20 @@ public class MapeadorOverlay {
         android.graphics.Point real = new android.graphics.Point();
         ((android.view.WindowManager) servico.getSystemService(Context.WINDOW_SERVICE))
                 .getDefaultDisplay().getRealSize(real);
-        setaX = Math.max(0, Math.min(real.x - tam, setaX + dx * k));
-        setaY = Math.max(0, Math.min(real.y - tam, setaY + dy * k));
+        float nx = setaX + dx * k;
+        float ny = setaY + dy * k;
+        // perto da borda com o botão esquerdo apertado: antecipa a troca do toque (sem pausa)
+        float margem = dp(40);
+        boolean perto = nx < margem || ny < margem || nx > real.x - tam - margem || ny > real.y - tam - margem;
+        if (perto && servico != null && servico.cliqueAtivo()) {
+            setaX = real.x / 2f;
+            setaY = real.y / 2f;
+            seta.invalidate();
+            servico.reancorarClique(setaX - MapeadorService.origemX, setaY - MapeadorService.origemY);
+            return;
+        }
+        setaX = Math.max(0, Math.min(real.x - tam, nx));
+        setaY = Math.max(0, Math.min(real.y - tam, ny));
         seta.invalidate();
         // se o botão esquerdo está apertado, o toque acompanha a seta virtual
         if (servico != null) {
@@ -927,6 +939,9 @@ public class MapeadorOverlay {
         paginaAjustes.addView(esconderTile);
         suspenderTile = tile("Tecla para suspender", subSuspender(), this::capturarSuspensao);
         paginaAjustes.addView(suspenderTile);
+        // TESTE temporário: abre o jogo em janela flutuante pelo Shizuku
+        paginaAjustes.addView(tile("Teste: janela flutuante", "Abre o jogo em janela flutuante",
+                () -> servico.abrirJanelaFlutuante(pacote)));
         paginaAjustes.addView(tile("Motor de gestos", prefs.getInt("motor_continuo", 1) == 1
                 ? "Contínuo (novo). Toque para usar o atual." : "Atual. Toque para usar o contínuo (novo).", () -> {
             prefs.edit().putInt("motor_continuo", prefs.getInt("motor_continuo", 1) == 1 ? 0 : 1).apply();
@@ -1272,7 +1287,7 @@ public class MapeadorOverlay {
             return;
         }
         prefs.edit().putString(MapeadorService.PREFIXO + codigo,
-                "tap|" + (telaLarg / 2) + "|" + (telaAlt / 2) + "|0|60|0|0|100").apply();
+                "tap|" + (telaLarg / 2) + "|" + (telaAlt / 2) + "|0|5|0|0|100").apply();
         // não entra no modo de edição: a camada fica sem tocar a tela, para o mouse continuar funcionando
         redesenharBolhas();
         montarTeclas();
