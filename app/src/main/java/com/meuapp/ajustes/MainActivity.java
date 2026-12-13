@@ -76,7 +76,16 @@ public class MainActivity extends Activity {
 
     private void aoConectar() {
         atualizarStatus();
-        restaurarEstadoSalvo();
+        // Se o app foi fechado sem passar pelo "X" dos recentes (forçar parada, recompilar),
+        // o celular ficou com ajustes do app. Devolve ao padrão antes de reaplicar o que está ligado.
+        new Thread(() -> {
+            if (prefs.getBoolean("sujo", false)) {
+                String cmd = LimpezaService.restaurar(this, prefs, false);
+                if (!cmd.isEmpty()) executar(cmd);
+                prefs.edit().putBoolean("sujo", false).apply();
+            }
+            restaurarEstadoSalvo();
+        }).start();
     }
 
     // Reaplica, toda vez que o Shizuku conecta (abrir o app de novo), qualquer opção que você
@@ -98,7 +107,10 @@ public class MainActivity extends Activity {
                     cmd.append(e.getValue().get()).append("; ");
                 }
             }
-            if (cmd.length() > 0) executar(cmd.toString());
+            if (cmd.length() > 0) {
+                prefs.edit().putBoolean("sujo", true).apply();
+                executar(cmd.toString());
+            }
         }).start();
     }
 
@@ -670,6 +682,7 @@ public class MainActivity extends Activity {
             aviso("Ative o Shizuku primeiro");
             return;
         }
+        prefs.edit().putBoolean("sujo", true).apply();
         fila.execute(() -> {
             String saida = executar(cmd);
             tela.post(() -> log.setText("> " + cmd + "\n" + (saida.isEmpty() ? "OK" : saida)));
