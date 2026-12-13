@@ -1515,8 +1515,8 @@ public class MapeadorOverlay {
                         + "o mouse gira a câmera a partir do Vista.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
         conteudoVista.addView(tile("Tecla para suspender", subSuspender(), this::capturarSuspensao));
-        conteudoVista.addView(linhaNum("Sensibilidade X (%)", 10, 400, 1, 0, numPref("vista_sensx", 100), null));
-        conteudoVista.addView(linhaNum("Sensibilidade Y (%)", 10, 400, 1, 0, numPref("vista_sensy", 100), null));
+        conteudoVista.addView(linhaNum("Sensibilidade X (%)", 10, 1000, 1, 0, numPref("vista_sensx", 500), null));
+        conteudoVista.addView(linhaNum("Sensibilidade Y (%)", 10, 1000, 1, 0, numPref("vista_sensy", 500), null));
         // Quadro personalizado: área de toque da vista maior (mais precisa e com menos re-ancoragens na borda)
         boolean quadroOn = lerBool("vista_quadro_on", false);
         conteudoVista.addView(tile("Quadro personalizado", quadroOn ? "Ligado: área de toque pelo tamanho abaixo" : "Desligado: área de toque pequena (110 dp)", () -> {
