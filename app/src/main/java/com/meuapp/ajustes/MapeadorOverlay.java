@@ -151,6 +151,14 @@ public class MapeadorOverlay {
         this.telaAlt = dm.heightPixels;
     }
 
+    // Lê um sim/não mesmo se o valor foi salvo como texto (perfis antigos)
+    private boolean lerBool(String chave, boolean padrao) {
+        Object v = prefs.getAll().get(chave);
+        if (v instanceof Boolean) return (Boolean) v;
+        if (v instanceof String) return "true".equals(v);
+        return padrao;
+    }
+
     private int dp(int v) {
         return (int) (v * densidade);
     }
@@ -504,7 +512,7 @@ public class MapeadorOverlay {
 
     // O ponteiro virtual aparece se estiver ligado (ícone de ponteiro em Ajustes) e o HUD não estiver escondido
     private boolean setaVisivel() {
-        return prefs.getBoolean("seta_mouse", true);
+        return lerBool("seta_mouse", true);
     }
 
     // Move a seta pelo movimento do mouse (decimal, sem atraso extra: só desenha de novo)
@@ -526,12 +534,12 @@ public class MapeadorOverlay {
     }
 
     private String textoSeta() {
-        return prefs.getBoolean("seta_mouse", true)
+        return lerBool("seta_mouse", true)
                 ? "Ligado: a seta real some e a virtual segue o mouse" : "Desligado: usa a seta real";
     }
 
     private void alternarSeta() {
-        boolean ligada = !prefs.getBoolean("seta_mouse", true);
+        boolean ligada = !lerBool("seta_mouse", true);
         prefs.edit().putBoolean("seta_mouse", ligada).apply();
         atualizarCaptura();
         if (setaTile != null) ((TextView) setaTile.getChildAt(1)).setText(textoSeta());
@@ -552,7 +560,7 @@ public class MapeadorOverlay {
     // Carrega a skin PNG importada (se houver) e redesenha a seta
     private void recarregarSeta() {
         skin = null;
-        if (prefs.getBoolean("seta_skin_ativa", false)) {
+        if (lerBool("seta_skin_ativa", false)) {
             skin = BitmapFactory.decodeFile(new File(servico.getFilesDir(), "seta_skin.png").getPath());
         }
         aplicarTamanhoSeta();
@@ -1507,10 +1515,10 @@ public class MapeadorOverlay {
                         + "o mouse gira a câmera a partir do Vista.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
         conteudoVista.addView(tile("Tecla para suspender", subSuspender(), this::capturarSuspensao));
-        conteudoVista.addView(linhaNum("Sensibilidade X (%)", 10, 400, 5, 0, numPref("vista_sensx", 100), null));
-        conteudoVista.addView(linhaNum("Sensibilidade Y (%)", 10, 400, 5, 0, numPref("vista_sensy", 100), null));
+        conteudoVista.addView(linhaNum("Sensibilidade X (%)", 10, 400, 1, 0, numPref("vista_sensx", 100), null));
+        conteudoVista.addView(linhaNum("Sensibilidade Y (%)", 10, 400, 1, 0, numPref("vista_sensy", 100), null));
         // Quadro personalizado: área de toque da vista maior (mais precisa e com menos re-ancoragens na borda)
-        boolean quadroOn = prefs.getBoolean("vista_quadro_on", false);
+        boolean quadroOn = lerBool("vista_quadro_on", false);
         conteudoVista.addView(tile("Quadro personalizado", quadroOn ? "Ligado: área de toque pelo tamanho abaixo" : "Desligado: área de toque pequena (110 dp)", () -> {
             prefs.edit().putBoolean("vista_quadro_on", !quadroOn).apply();
             montarVista();
@@ -1849,6 +1857,7 @@ public class MapeadorOverlay {
             if (!ehChaveHud(e.getKey())) continue;
             Object v = e.getValue();
             if (v instanceof Integer) sb.append(e.getKey()).append("=i:").append(v).append("\n");
+            else if (v instanceof Boolean) sb.append(e.getKey()).append("=b:").append(v).append("\n");
             else sb.append(e.getKey()).append("=").append(v).append("\n");
         }
         return sb.toString();
@@ -2008,6 +2017,10 @@ public class MapeadorOverlay {
                 } catch (NumberFormatException erro) {
                     // valor inválido: ignora
                 }
+            } else if (p[1].startsWith("b:")) {
+                ed.putBoolean(p[0], p[1].equals("b:true"));
+            } else if (p[1].equals("true") || p[1].equals("false")) {
+                ed.putBoolean(p[0], p[1].equals("true"));
             } else {
                 ed.putString(p[0], p[1]);
             }
