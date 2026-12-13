@@ -368,6 +368,7 @@ public class MapeadorService extends AccessibilityService {
             try {
                 if (!Shizuku.pingBinder()
                         || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                    diagnosticar("Shizuku indisponivel ou sem permissao");
                     return;
                 }
                 Process p = MainActivity.abrirProcesso(
@@ -447,6 +448,7 @@ public class MapeadorService extends AccessibilityService {
         if (escritor != null) {
             quadroInjecao();
         } else {
+            diagnosticar("injetor nao pronto: usando reserva");
             agendarTick();
         }
     }
@@ -586,6 +588,7 @@ public class MapeadorService extends AccessibilityService {
             adiarTick(5);
             return;
         }
+        diagnosticar("reserva (acessibilidade) em uso");
         boolean precisa = enviarPasso();
         if (precisa && motorContinuo() && !dedos.isEmpty()) adiarTick(DUR);
     }
@@ -766,9 +769,15 @@ public class MapeadorService extends AccessibilityService {
     // Sem área e sem troca de dedo: o dedo anda 1:1 com o mouse e só para na borda da tela,
     // como a seta. Assim não há levanta-e-desce (que dava rajada e travamento).
     void mouseMovido(float dx, float dy) {
-        if (!modoCamera || !vistaAtiva) return;
+        if (!modoCamera || !vistaAtiva) {
+            diagnosticar("vista ignorada: modoCamera=" + modoCamera + " vistaAtiva=" + vistaAtiva);
+            return;
+        }
         Dedo d = dedos.get(idVista);
-        if (d == null || d.solto) return;
+        if (d == null || d.solto) {
+            diagnosticar("vista sem dedo: id=" + idVista + " existe=" + (d != null));
+            return;
+        }
 
         // 500 = movimento 1:1 com o mouse (ponto de referência). Valores menores ficam mais pesados e lentos.
         float kx = prefs.getInt("vista_sensx", 500) / 500f;
@@ -779,8 +788,14 @@ public class MapeadorService extends AccessibilityService {
 
         float nx = vistaX + dx * kx;
         float ny = vistaY + dy * ky;
+        // área de contato invisível: quadrado centrado no ponto da vista (44% da largura e da altura da tela).
+        // Maior = menos trocas de dedo. A velocidade continua vindo da sensibilidade.
+        float meiaW = 0.22f * real.x, meiaH = 0.22f * real.y;
         float margem = 12 * getResources().getDisplayMetrics().density;
-        if (nx < margem || ny < margem || nx > real.x - margem || ny > real.y - margem) {
+        boolean fora = nx < vistaOx - meiaW || nx > vistaOx + meiaW
+                || ny < vistaOy - meiaH || ny > vistaOy + meiaH
+                || nx < margem || ny < margem || nx > real.x - margem || ny > real.y - margem;
+        if (fora) {
             // chegou na borda da tela: o dedo antigo sai e um novo desce no ponto da vista, no mesmo quadro.
             // O giro continua, sem parar e sem barreira.
             d.solto = true;
@@ -796,6 +811,16 @@ public class MapeadorService extends AccessibilityService {
         d.x = nx;
         d.y = ny;
         enviarAgora();
+    }
+
+    // Registra no log só de tempos em tempos, para não encher o arquivo
+    private long ultimoDiagnostico = 0;
+
+    private void diagnosticar(String texto) {
+        long agora = SystemClock.uptimeMillis();
+        if (agora - ultimoDiagnostico < 1500) return;
+        ultimoDiagnostico = agora;
+        registrar(texto);
     }
 
     private void iniciarVista() {
