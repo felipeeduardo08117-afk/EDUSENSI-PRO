@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.KeyEvent;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 
 import java.io.BufferedWriter;
@@ -762,8 +763,8 @@ public class MapeadorService extends AccessibilityService {
     private float vistaX, vistaY;     // posição atual do dedo da vista
 
     // Cada movimento do mouse anda o dedo na hora, igual à seta (sem esperar o relógio).
-    // Sem barreira: quando o dedo sai da área, ele é trocado por um dedo novo no centro
-    // no mesmo quadro (o antigo levanta e o novo desce juntos), e o giro continua.
+    // Sem área e sem troca de dedo: o dedo anda 1:1 com o mouse e só para na borda da tela,
+    // como a seta. Assim não há levanta-e-desce (que dava rajada e travamento).
     void mouseMovido(float dx, float dy) {
         if (!modoCamera || !vistaAtiva) return;
         Dedo d = dedos.get(idVista);
@@ -771,45 +772,14 @@ public class MapeadorService extends AccessibilityService {
 
         float kx = prefs.getInt("vista_sensx", 100) / 100f;
         float ky = prefs.getInt("vista_sensy", 100) / 100f;
-        float dens = getResources().getDisplayMetrics().density;
-        boolean quadroLigado = prefs.getBoolean("vista_quadro_on", false);
-        float meiaW, meiaH;
-        if (quadroLigado) {
-            int qw = prefs.getInt("vista_quadro_w", 220);
-            int qh = prefs.getInt("vista_quadro_h", 110);
-            kx *= 220f / qw;
-            ky *= 110f / qh;
-            meiaW = qw * dens / 2f;
-            meiaH = qh * dens / 2f;
-        } else {
-            meiaW = 110 * dens;
-            meiaH = 110 * dens;
-        }
 
-        float nx = vistaX + dx * kx;
-        float ny = vistaY + dy * ky;
-        boolean fora;
-        if (quadroLigado) {
-            fora = Math.abs(nx - vistaOx) > meiaW || Math.abs(ny - vistaOy) > meiaH;
-        } else {
-            fora = Math.hypot(nx - vistaOx, ny - vistaOy) > meiaW;
-        }
+        android.graphics.Point real = new android.graphics.Point();
+        ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(real);
 
-        if (fora) {
-            // troca o dedo: o antigo sai na posição atual e o novo entra no centro, no mesmo quadro
-            d.solto = true;
-            idVista++;
-            dedos.put(idVista, new Dedo(vistaOx, vistaOy));
-            vistaX = vistaOx;
-            vistaY = vistaOy;
-            enviarAgora();
-            return;
-        }
-
-        vistaX = nx;
-        vistaY = ny;
-        d.x = nx;
-        d.y = ny;
+        vistaX = Math.max(0, Math.min(real.x - 1, vistaX + dx * kx));
+        vistaY = Math.max(0, Math.min(real.y - 1, vistaY + dy * ky));
+        d.x = vistaX;
+        d.y = vistaY;
         enviarAgora();
     }
 
