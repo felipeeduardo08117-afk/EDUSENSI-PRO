@@ -13,6 +13,7 @@ import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.widget.Toast;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -401,6 +402,8 @@ public class MapeadorService extends AccessibilityService {
 
     // ---------- Clique do mouse pela seta virtual ----------
     private static final int ID_CLIQUE = -2;
+    // id do toque do botão esquerdo: muda a cada troca, para o injetor levantar o antigo e descer o novo
+    private int idClique = 4000000;
 
     // Cada botão do mouse (sem tecla mapeada) tem o seu próprio toque, para vários botões juntos não se cancelarem
     private static final int ID_BOTAO_BASE = -10;
@@ -408,9 +411,9 @@ public class MapeadorService extends AccessibilityService {
     // Botão esquerdo da seta: o toque nasce no ponto da seta e sai na mesma chamada, sem esperar o relógio.
     void cliqueVirtual(boolean baixo, float x, float y) {
         if (baixo) {
-            dedos.put(ID_CLIQUE, new Dedo(x, y));
+            dedos.put(idClique, new Dedo(x, y));
         } else {
-            Dedo d = dedos.get(ID_CLIQUE);
+            Dedo d = dedos.get(idClique);
             if (d != null) d.solto = true;
         }
         enviarAgora();
@@ -435,8 +438,25 @@ public class MapeadorService extends AccessibilityService {
     }
 
     // A seta acabou de se mover: se o botão esquerdo está pressionado, o toque vai para a mesma posição agora.
+    // A seta está com o botão esquerdo apertado? (a seta só troca o toque nesse caso)
+    boolean cliqueAtivo() {
+        Dedo d = dedos.get(idClique);
+        return d != null && !d.solto;
+    }
+
+    // Antecipa a troca do toque: o dedo antigo levanta e um novo desce no ponto dado, no mesmo quadro.
+    // Chamado pela seta antes de ela encostar na borda, para não parecer pausa.
+    void reancorarClique(float x, float y) {
+        Dedo velho = dedos.get(idClique);
+        if (velho == null || velho.solto) return;
+        velho.solto = true;
+        idClique++;
+        dedos.put(idClique, new Dedo(x, y));
+        enviarAgora();
+    }
+
     void atualizarClique(float x, float y) {
-        Dedo d = dedos.get(ID_CLIQUE);
+        Dedo d = dedos.get(idClique);
         if (d == null || d.solto) return;
         d.x = x;
         d.y = y;
@@ -733,6 +753,46 @@ public class MapeadorService extends AccessibilityService {
         if (!motorContinuo() && !dedos.isEmpty()) agendarTick();
     }
 
+    // Teste: abre o jogo em janela flutuante (modo 5 = janela livre), pelo Shizuku.
+    // Descobre a tela inicial do jogo e manda o sistema abrir nessa janela.
+    void abrirJanelaFlutuante(final String pacote) {
+        new Thread(() -> {
+            String resultado;
+            try {
+                if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                    resultado = "Shizuku indisponivel";
+                } else {
+                    String componente = null;
+                    Process r = MainActivity.abrirProcesso(
+                            "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER " + pacote);
+                    java.io.BufferedReader leitor = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(r.getInputStream()));
+                    String linha;
+                    while ((linha = leitor.readLine()) != null) {
+                        if (linha.contains("/")) componente = linha.trim();
+                    }
+                    r.waitFor();
+                    if (componente == null) {
+                        resultado = "nao achei a tela inicial do jogo";
+                    } else {
+                        Process a = MainActivity.abrirProcesso("am start --windowingMode 5 -n " + componente);
+                        java.io.BufferedReader saida = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(a.getInputStream()));
+                        StringBuilder texto = new StringBuilder();
+                        while ((linha = saida.readLine()) != null) texto.append(linha).append(' ');
+                        a.waitFor();
+                        resultado = "janela: " + componente + " | " + texto.toString().trim();
+                    }
+                }
+            } catch (Exception erro) {
+                resultado = "erro: " + erro.getMessage();
+            }
+            final String msg = resultado;
+            registrar("janela flutuante -> " + msg);
+            handler.post(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+        }, "janela-flutuante").start();
+    }
+
     // ---------- Overlay e ciclo de vida ----------
     public void abrirOverlay(String pacote) {
         pacoteAberto = pacote;
@@ -787,11 +847,21 @@ public class MapeadorService extends AccessibilityService {
         android.graphics.Point real = new android.graphics.Point();
         ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(real);
 
-        // sem área, sem troca de dedo e sem limite no meio da tela: o dedo anda com o mouse
-        // e só para na borda física da tela (igual à seta)
-        float margem = 12 * getResources().getDisplayMetrics().density;
-        vistaX = Math.max(margem, Math.min(real.x - margem, vistaX + dx * kx));
-        vistaY = Math.max(margem, Math.min(real.y - margem, vistaY + dy * ky));
+        // perto da borda: troca o dedo antes de encostar. O antigo levanta e um novo desce no ponto da vista,
+        // no mesmo quadro, então o giro continua sem pausa. No meio da tela não há troca.
+        float margem = 40 * getResources().getDisplayMetrics().density;
+        if (vistaX + dx * kx < margem || vistaY + dy * ky < margem
+                || vistaX + dx * kx > real.x - margem || vistaY + dy * ky > real.y - margem) {
+            d.solto = true;
+            idVista++;
+            dedos.put(idVista, new Dedo(vistaOx, vistaOy));
+            vistaX = vistaOx;
+            vistaY = vistaOy;
+            enviarAgora();
+            return;
+        }
+        vistaX += dx * kx;
+        vistaY += dy * ky;
         d.x = vistaX;
         d.y = vistaY;
         enviarAgora();
