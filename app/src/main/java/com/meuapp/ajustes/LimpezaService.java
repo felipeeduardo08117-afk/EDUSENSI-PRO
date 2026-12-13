@@ -66,8 +66,10 @@ public class LimpezaService extends Service {
             try {
                 if (Shizuku.pingBinder()
                         && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                    String cmd = restaurar(this, getSharedPreferences("config", MODE_PRIVATE), true);
+                    SharedPreferences p = getSharedPreferences("config", MODE_PRIVATE);
+                    String cmd = restaurar(this, p, true);
                     if (!cmd.isEmpty()) MainActivity.executar(cmd);
+                    p.edit().putBoolean("sujo", false).apply();
                 }
             } catch (Exception ignorado) {
             }
@@ -90,6 +92,8 @@ public class LimpezaService extends Service {
         // queria ligado (isso fica guardado em "opt_X") — o MainActivity reaplica sozinho
         // quando você abre o app de novo.
         for (Map.Entry<String, String> d : DESLIGAR.entrySet()) {
+            // animação fica como está (zero): não volta ao padrão ao fechar
+            if (d.getKey().equals("anim")) continue;
             if (p.getBoolean("opt_" + d.getKey(), false)) {
                 c.append(d.getValue());
             }
