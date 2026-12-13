@@ -421,7 +421,7 @@ public class MapeadorOverlay {
             prefs.edit().putString("suspender_mouse", nome).remove("suspender_tecla").apply();
             if (suspenderTile != null) ((TextView) suspenderTile.getChildAt(1)).setText(subSuspender());
             toast("Suspender Vista: " + nome + ".");
-            reabrir(paginaAjustes);
+            voltarAposSuspensao();
             return;
         }
         // escolhendo uma tecla no gabarito/HUD: o botão do mouse vira a tecla (com nome, ex.: "Mouse L")
@@ -458,6 +458,19 @@ public class MapeadorOverlay {
         if (!m.isEmpty()) return "Botão do mouse: " + m + " (toque para trocar)";
         int k = prefs.getInt("suspender_tecla", -1);
         return k < 0 ? "Selecionar tecla ou botão do mouse" : "Tecla: " + nomeTecla(k) + " (toque para trocar)";
+    }
+
+    // De onde veio o pedido da tecla de suspender: a página Vista ou Ajustes
+    private boolean suspensaoPelaVista = false;
+
+    // Depois de escolher a tecla de suspender: volta para a página de onde veio
+    private void voltarAposSuspensao() {
+        if (suspensaoPelaVista) {
+            montarVista();
+            reabrir(paginaVista);
+        } else {
+            reabrir(paginaAjustes);
+        }
     }
 
     private void capturarSuspensao() {
@@ -524,21 +537,8 @@ public class MapeadorOverlay {
         android.graphics.Point real = new android.graphics.Point();
         ((android.view.WindowManager) servico.getSystemService(Context.WINDOW_SERVICE))
                 .getDefaultDisplay().getRealSize(real);
-        float nx = setaX + dx * k;
-        float ny = setaY + dy * k;
-        // perto da borda com o botão esquerdo apertado: antecipa a troca do toque (sem pausa)
-        float margem = dp(40);
-        boolean perto = nx < margem || ny < margem || nx > real.x - tam - margem || ny > real.y - tam - margem;
-        // a troca antecipada só vale no jogo: com o menu aberto ou editando o HUD, a seta fica onde está
-        if (perto && servico != null && servico.cliqueAtivo() && !cartaoAberto() && !editando) {
-            setaX = real.x / 2f;
-            setaY = real.y / 2f;
-            seta.invalidate();
-            servico.reancorarClique(setaX - MapeadorService.origemX, setaY - MapeadorService.origemY);
-            return;
-        }
-        setaX = Math.max(0, Math.min(real.x - tam, nx));
-        setaY = Math.max(0, Math.min(real.y - tam, ny));
+        setaX = Math.max(0, Math.min(real.x - tam, setaX + dx * k));
+        setaY = Math.max(0, Math.min(real.y - tam, setaY + dy * k));
         seta.invalidate();
         // se o botão esquerdo está apertado, o toque acompanha a seta virtual
         if (servico != null) {
@@ -938,7 +938,10 @@ public class MapeadorOverlay {
                 11, 0xFF8A8A99, Typeface.NORMAL));
         esconderTile = tile("Esconder ícone com tecla", subEsconder(), this::capturarTeclaEsconder);
         paginaAjustes.addView(esconderTile);
-        suspenderTile = tile("Tecla para suspender", subSuspender(), this::capturarSuspensao);
+        suspenderTile = tile("Tecla para suspender", subSuspender(), () -> {
+            suspensaoPelaVista = false;
+            capturarSuspensao();
+        });
         paginaAjustes.addView(suspenderTile);
         // TESTE temporário: abre o jogo em janela flutuante pelo Shizuku
         paginaAjustes.addView(tile("Teste: janela flutuante", "Abre o jogo em janela flutuante",
@@ -1312,7 +1315,7 @@ public class MapeadorOverlay {
             prefs.edit().putInt("suspender_tecla", codigo).remove("suspender_mouse").apply();
             if (suspenderTile != null) ((TextView) suspenderTile.getChildAt(1)).setText(subSuspender());
             toast("Suspender Vista: " + nomeTecla(codigo) + ".");
-            reabrir(paginaAjustes);
+            voltarAposSuspensao();
             return;
         }
 
@@ -1530,7 +1533,10 @@ public class MapeadorOverlay {
         conteudoVista.addView(texto("Segure a tecla ou botão escolhido para suspender. Enquanto suspenso, "
                         + "o mouse gira a câmera a partir do Vista.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
-        conteudoVista.addView(tile("Tecla para suspender", subSuspender(), this::capturarSuspensao));
+        conteudoVista.addView(tile("Tecla para suspender", subSuspender(), () -> {
+            suspensaoPelaVista = true;
+            capturarSuspensao();
+        }));
         conteudoVista.addView(linhaNum("Sensibilidade X (%)", 10, 2000, 1, 0, numPref("vista_sensx", 500), null));
         conteudoVista.addView(linhaNum("Sensibilidade Y (%)", 10, 2000, 1, 0, numPref("vista_sensy", 500), null));
         conteudoVista.addView(tile("Apagar vista", "Remove a vista da tela", () -> {
