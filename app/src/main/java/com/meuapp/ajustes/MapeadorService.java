@@ -403,7 +403,7 @@ public class MapeadorService extends AccessibilityService {
     // Cada botão do mouse (sem tecla mapeada) tem o seu próprio toque, para vários botões juntos não se cancelarem
     private static final int ID_BOTAO_BASE = -10;
 
-    // Botão esquerdo da seta: toque no mesmo ponto da seta. O toque sai na mesma chamada, sem esperar o relógio.
+    // Botão esquerdo da seta: o toque nasce no ponto da seta e sai na mesma chamada, sem esperar o relógio.
     void cliqueVirtual(boolean baixo, float x, float y) {
         if (baixo) {
             dedos.put(ID_CLIQUE, new Dedo(x, y));
@@ -750,11 +750,18 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    // Modo da seta (Vista removida nesta versão: o modo só esconde a seta e espelha o estado no overlay)
+    // Modo de suspensão: esconde a seta e avisa o overlay. (A vista foi removida nesta versão.)
     private boolean modoCamera = false;
 
-    // Movimento do mouse: sem vista nesta versão. Mantido para o overlay continuar compilando.
+    // Movimento do mouse: sem vista nesta versão. Mantido porque o overlay ainda chama este método.
     void mouseMovido(float dx, float dy) {
+    }
+
+    private boolean temToqueTemporizado() {
+        for (Dedo d : dedos.values()) {
+            if (d.restanteMs > 0) return true;
+        }
+        return false;
     }
 
     void alternarSuspensao() {
