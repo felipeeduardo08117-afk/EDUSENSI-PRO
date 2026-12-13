@@ -322,19 +322,15 @@ public class MapeadorService extends AccessibilityService {
         tx = Math.max(margem, Math.min(dm.widthPixels - margem, tx));
         ty = Math.max(margem, Math.min(dm.heightPixels - margem, ty));
         if (d == null) {
+            // o toque nasce no centro e já anda para a direção, em duas mensagens seguidas: sem duas etapas na tela
             d = new Dedo(cx, cy);
-            d.esperando = true;
             dedos.put(ID_JOY, d);
+            enviarAgora();
         }
-        if (d.esperando) {
-            d.alvoX = tx;
-            d.alvoY = ty;
-        } else {
-            d.x = tx;
-            d.y = ty;
-        }
+        d.x = tx;
+        d.y = ty;
         d.solto = false;
-        agendarTick();
+        enviarAgora();
     }
 
     private static final int ID_JOY = -1;
@@ -866,6 +862,12 @@ public class MapeadorService extends AccessibilityService {
         vistaY += dy * ky;
         d.x = vistaX;
         d.y = vistaY;
+        // o botão L segurado acompanha a vista, como o botão de atirar do Free Fire
+        Dedo l = dedos.get(MOUSE_1);
+        if (l != null && !l.solto) {
+            l.x = Math.max(margem, Math.min(real.x - margem, l.x + dx * kx));
+            l.y = Math.max(margem, Math.min(real.y - margem, l.y + dy * ky));
+        }
         enviarAgora();
     }
 
