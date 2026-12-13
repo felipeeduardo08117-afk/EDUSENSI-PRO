@@ -181,6 +181,14 @@ public class MapeadorService extends AccessibilityService {
             }
             return true;
         }
+        // F1: mostra/esconde o ícone do menu. F2: abre o jogo em janela, junto com o mapeador.
+        if (overlay != null && (e.getKeyCode() == KeyEvent.KEYCODE_F1 || e.getKeyCode() == KeyEvent.KEYCODE_F2)) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                if (e.getKeyCode() == KeyEvent.KEYCODE_F1) overlay.alternarIcone();
+                else if (pacoteAberto != null) abrirJanelaFlutuante(pacoteAberto);
+            }
+            return true;
+        }
         if (e.getKeyCode() == prefs.getInt("suspender_tecla", -1)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) alternarSuspensao();
             return true;
@@ -246,16 +254,28 @@ public class MapeadorService extends AccessibilityService {
 
     private void segurar(int tecla, Config c) {
         agendados.remove(tecla);
-        float ox = 0, oy = 0;
+        float x = c.x, y = c.y;
         if (tecla == MOUSE_1) {
             lHomeX = c.x;
             lHomeY = c.y;
-            ox = deslocX;
-            oy = deslocY;
+            // o L nasce no HUD mais o deslocamento da vista, mas sempre dentro da tela (senão fica fora e não funciona)
+            float[] p = posicaoL(c.x + deslocX, c.y + deslocY);
+            x = p[0];
+            y = p[1];
         }
-        Dedo d = new Dedo(c.x + ox, c.y + oy);
+        Dedo d = new Dedo(x, y);
         dedos.put(tecla, d);
         agendarTick();
+    }
+
+    // posição do botão L dentro da tela (com a mesma margem usada na vista)
+    private float[] posicaoL(float x, float y) {
+        android.graphics.Point real = new android.graphics.Point();
+        ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(real);
+        float margem = 40 * getResources().getDisplayMetrics().density;
+        return new float[]{
+                Math.max(margem, Math.min(real.x - margem, x)),
+                Math.max(margem, Math.min(real.y - margem, y))};
     }
 
     private void soltar(int tecla) {
@@ -797,13 +817,14 @@ public class MapeadorService extends AccessibilityService {
     }
 
     // ---------- Overlay e ciclo de vida ----------
-    public void abrirOverlay(String pacote) {
+    public void abrirOverlay(String pacote, boolean comIcone) {
         pacoteAberto = pacote;
         handler.post(() -> {
             fecharOverlay();
             prepararInjecao();
             overlay = new MapeadorOverlay(this, pacote);
             overlay.mostrar();
+            if (comIcone) overlay.mostrarIcone(true);
         });
     }
 
