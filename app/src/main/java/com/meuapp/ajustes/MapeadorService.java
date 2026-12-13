@@ -98,7 +98,6 @@ public class MapeadorService extends AccessibilityService {
         boolean iniciado;
         float alvoX, alvoY;
         float cfx, cfy;
-        float pendX, pendY;
 
         Dedo(float x, float y) {
             this.x = x;
@@ -107,8 +106,6 @@ public class MapeadorService extends AccessibilityService {
             this.py = y;
             this.cfx = x;
             this.cfy = y;
-            this.pendX = x;
-            this.pendY = y;
         }
     }
 
@@ -403,34 +400,23 @@ public class MapeadorService extends AccessibilityService {
     // ---------- Clique do mouse pela seta virtual ----------
     private static final int ID_CLIQUE = -2;
 
-    void cliqueVirtual(boolean baixo, float x, float y) {
-        if (baixo) {
-            dedos.put(ID_CLIQUE, new Dedo(x, y));
-            agendarTick();
-        } else {
-            Dedo d = dedos.get(ID_CLIQUE);
-            if (d != null) {
-                d.solto = true;
-                agendarTick();
-            }
-        }
-    }
-
     // Cada botão do mouse (sem tecla mapeada) tem o seu próprio toque, para vários botões juntos não se cancelarem
     private static final int ID_BOTAO_BASE = -10;
 
-    // TESTE: clique esquerdo da seta como evento de mouse (o sistema converte em arraste), não como toque
-    private boolean arrastoMouse = false;
+    // Botão esquerdo da seta: toque no mesmo ponto da seta. O toque sai na mesma chamada, sem esperar o relógio.
+    void cliqueVirtual(boolean baixo, float x, float y) {
+        if (baixo) {
+            dedos.put(ID_CLIQUE, new Dedo(x, y));
+        } else {
+            Dedo d = dedos.get(ID_CLIQUE);
+            if (d != null) d.solto = true;
+        }
+        enviarAgora();
+    }
 
     void cliqueVirtualBotao(int indice, boolean baixo, float x, float y) {
-        if (indice == 0 && escritor != null) {
-            if (baixo) {
-                arrastoMouse = true;
-                escrever("M 0 " + (x + origemX) + " " + (y + origemY) + "\n");
-            } else {
-                arrastoMouse = false;
-                escrever("M 1 " + (x + origemX) + " " + (y + origemY) + "\n");
-            }
+        if (indice == 0) {
+            cliqueVirtual(baixo, x, y);
             return;
         }
         int id = ID_BOTAO_BASE - indice;
@@ -446,21 +432,22 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
+    // A seta acabou de se mover: se o botão esquerdo está pressionado, o toque vai para a mesma posição agora.
     void atualizarClique(float x, float y) {
-        if (arrastoMouse) escrever("M 2 " + (x + origemX) + " " + (y + origemY) + "\n");
-        boolean mudou = false;
-        for (Map.Entry<Integer, Dedo> e : dedos.entrySet()) {
-            int chave = e.getKey();
-            if (chave == ID_CLIQUE || chave <= ID_BOTAO_BASE) {
-                Dedo d = e.getValue();
-                if (!d.solto) {
-                    d.x = x;
-                    d.y = y;
-                    mudou = true;
-                }
-            }
+        Dedo d = dedos.get(ID_CLIQUE);
+        if (d == null || d.solto) return;
+        d.x = x;
+        d.y = y;
+        enviarAgora();
+    }
+
+    // Manda o quadro na hora (sem esperar o relógio de 8 ms). Se o injetor ainda não subiu, agenda normal.
+    private void enviarAgora() {
+        if (escritor != null) {
+            quadroInjecao();
+        } else {
+            agendarTick();
         }
-        if (mudou) agendarTick();
     }
 
     // ---------- Shizuku: envio de quadros ----------
@@ -588,12 +575,9 @@ public class MapeadorService extends AccessibilityService {
     private void pulsar() {
         tickAgendado = false;
         if (injetorPronto()) {
-            ultimoQuadroMs = SystemClock.uptimeMillis();
-            // a vista anda um passo pequeno por quadro enquanto sobrar movimento do mouse
-            if (temPendenteVista()) aplicarPassoVista();
             quadroInjecao();
-            // só os toques com duração e a vista com movimento pendente precisam de relógio
-            if (temToqueTemporizado() || temPendenteVista()) adiarTick(FRAME_MS);
+            // só os toques com duração precisam de relógio
+            if (temToqueTemporizado()) adiarTick(FRAME_MS);
             return;
         }
         if (dedos.isEmpty()) return;
@@ -757,7 +741,6 @@ public class MapeadorService extends AccessibilityService {
     }
 
     public void fecharOverlay() {
-        soltarVista();
         modoCamera = false;
         liberarTudoInjecao();
         dedos.clear();
@@ -767,194 +750,15 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    private static final int ID_VISTA_BASE = 3000000;
-    private int idVista = ID_VISTA_BASE;
-    private boolean vistaEmCurso = false;
-    private boolean vistaReiniciando = false;   // o toque da vista foi solto na borda e será reaberto no centro
+    // Modo da seta (Vista removida nesta versão: o modo só esconde a seta e espelha o estado no overlay)
     private boolean modoCamera = false;
-    private float vistaOx, vistaOy, vistaX, vistaY;
 
-    // Vista nova: o injetor (Shizuku) segura o dedo fixo e lê o mouse direto do sistema.
-    // Aqui só mandamos a posição e a área da vista.
-    private void iniciarVistaNova(String v) {
-        String[] p = v.split("\\|");
-        if (p.length < 2) return;
-        float ox, oy;
-        try {
-            ox = Float.parseFloat(p[0]);
-            oy = Float.parseFloat(p[1]);
-        } catch (Exception e) { return; }
-        if (!injetorPronto()) return;
-        vistaOx = ox;
-        vistaOy = oy;
-        vistaX = ox;
-        vistaY = oy;
-        float dens = getResources().getDisplayMetrics().density;
-        float kx = prefs.getInt("vista_sensx", 100) / 100f;
-        float ky = prefs.getInt("vista_sensy", 100) / 100f;
-        float mw, mh;
-        if (prefs.getBoolean("vista_quadro_on", false)) {
-            int qw = prefs.getInt("vista_quadro_w", 220);
-            int qh = prefs.getInt("vista_quadro_h", 110);
-            kx *= 220f / qw;
-            ky *= 110f / qh;
-            mw = qw * dens / 2f;
-            mh = qh * dens / 2f;
-        } else {
-            mw = 110 * dens;
-            mh = 0;   // área circular
-        }
-        escrever("V 1 " + (ox + origemX) + " " + (oy + origemY) + " " + kx + " " + ky
-                + " " + mw + " " + mh + " " + (6 * dens) + "\n");
-        vistaEmCurso = true;
-    }
-
-    // versão antiga (dedo do app); não é mais usada
-    private void iniciarVista(String v) {
-        String[] p = v.split("\\|");
-        if (p.length < 2) return;
-        try {
-            vistaOx = Float.parseFloat(p[0]);
-            vistaOy = Float.parseFloat(p[1]);
-        } catch (Exception e) { return; }
-        vistaX = vistaOx;
-        vistaY = vistaOy;
-        idVista++;
-        Dedo d = new Dedo(vistaOx, vistaOy);
-        d.esperando = true;
-        d.alvoX = vistaOx;
-        d.alvoY = vistaOy;
-        dedos.put(idVista, d);
-        vistaEmCurso = true;
-        agendarTick();
-    }
-
-    private void soltarVista() {
-        pendX = 0;
-        pendY = 0;
-        Dedo d = dedos.get(idVista);
-        if (d != null) {
-            d.solto = true;
-            agendarTick();
-        }
-        vistaEmCurso = false;
-    }
-
+    // Movimento do mouse: sem vista nesta versão. Mantido para o overlay continuar compilando.
     void mouseMovido(float dx, float dy) {
-        if (!modoCamera) return;
-        String v = prefs.getString("vista", null);
-        if (v == null) return;
-        if (vistaReiniciando) {
-            // o toque antigo ainda está sendo levantado: espera ele sair antes de apertar de novo (senão vira movimento)
-            if (dedos.containsKey(idVista)) return;
-            vistaReiniciando = false;
-        }
-        if (!vistaEmCurso) iniciarVista(v);
-        if (!vistaEmCurso) return;
-        float kx = prefs.getInt("vista_sensx", 100) / 100f;
-        float ky = prefs.getInt("vista_sensy", 100) / 100f;
-        float dens = getResources().getDisplayMetrics().density;
-        // área de toque: quadro personalizado (retângulo) se ligado, senão o círculo pequeno de 110 dp
-        boolean quadroLigado = prefs.getBoolean("vista_quadro_on", false);
-        if (quadroLigado) {
-            // quadro maior = mais precisão (o mesmo movimento do mouse vira passos menores do dedo);
-            // quadro menor = mais rápido. Referência: 220 x 110 dp.
-            kx *= 220f / prefs.getInt("vista_quadro_w", 220);
-            ky *= 110f / prefs.getInt("vista_quadro_h", 110);
-        }
-        // o movimento entra numa fila: a vista anda em passos pequenos, distribuídos entre quadros
-        pendX += dx * kx;
-        pendY += dy * ky;
-        aplicarPassoVista();
-        agendarTick();
-    }
-
-    // Movimento pendente da vista (o que ainda falta andar depois de um movimento grande do mouse)
-    private float pendX = 0, pendY = 0;
-
-    private boolean temPendenteVista() {
-        return vistaEmCurso && (pendX != 0 || pendY != 0);
-    }
-
-    // Anda no máximo um passo pequeno por quadro. Não agenda nada: quem chama decide quando o próximo quadro sai.
-    private void aplicarPassoVista() {
-        if (!vistaEmCurso) { pendX = 0; pendY = 0; return; }
-        float dens = getResources().getDisplayMetrics().density;
-        // anda tudo de uma vez, sem fila: o dedo para junto com o mouse, sem cauda depois que o mouse para
-        float sx = pendX;
-        float sy = pendY;
-        pendX = 0;
-        pendY = 0;
-        if (sx == 0 && sy == 0) return;
-
-        boolean quadroLigado = prefs.getBoolean("vista_quadro_on", false);
-        float nx = vistaX + sx;
-        float ny = vistaY + sy;
-        boolean fora;
-        if (quadroLigado) {
-            float meiaW = prefs.getInt("vista_quadro_w", 220) * dens / 2f;
-            float meiaH = prefs.getInt("vista_quadro_h", 110) * dens / 2f;
-            fora = Math.abs(nx - vistaOx) > meiaW || Math.abs(ny - vistaOy) > meiaH;
-        } else {
-            fora = Math.hypot(nx - vistaOx, ny - vistaOy) > 110 * dens;
-        }
-        // passou da borda: o toque novo entra no centro antes do antigo sair (sem limite de giro)
-        if (fora) {
-            Dedo velho = dedos.get(idVista);
-            if (velho != null) velho.solto = true;
-            idVista++;
-            dedos.put(idVista, new Dedo(vistaOx, vistaOy));
-            vistaX = vistaOx;
-            vistaY = vistaOy;
-            return;
-        }
-        vistaX = nx;
-        vistaY = ny;
-        Dedo d = dedos.get(idVista);
-        if (d == null) return;
-        if (d.esperando) {
-            d.alvoX = vistaX;
-            d.alvoY = vistaY;
-        } else {
-            d.x = vistaX;
-            d.y = vistaY;
-        }
-        d.solto = false;
-    }
-
-    // Movimento do mouse: manda no máximo um quadro a cada FRAME_MS, para não encher a fila do injetor
-    private long ultimoQuadroMs = 0;
-
-    // Envio alinhado à tela: um quadro por atualização da tela, com a posição mais recente do mouse
-    private boolean quadroNoVsync = false;
-    private final android.view.Choreographer.FrameCallback quadroVsync = tempo -> {
-        quadroNoVsync = false;
-        agendarTick();
-    };
-
-    private void agendarQuadroVista() {
-        if (quadroNoVsync) return;
-        quadroNoVsync = true;
-        android.view.Choreographer.getInstance().postFrameCallback(quadroVsync);
-    }
-
-    private boolean temToqueTemporizado() {
-        for (Dedo d : dedos.values()) {
-            if (d.restanteMs > 0) return true;
-        }
-        return false;
     }
 
     void alternarSuspensao() {
         modoCamera = !modoCamera;
-        if (!modoCamera) {
-            soltarVista();
-            vistaReiniciando = false;
-        } else {
-            // o ponto do Vista fica pressionado na tela desde já, e o mouse gira a partir dele
-            String v = prefs.getString("vista", null);
-            if (v != null && !vistaEmCurso) iniciarVista(v);
-        }
         if (overlay != null) overlay.modoCamera(modoCamera);
     }
 
