@@ -269,7 +269,7 @@ public class MapeadorService extends AccessibilityService {
     private void toque(float x, float y, long duracao) {
         Dedo d = new Dedo(x, y);
         d.restanteMs = Math.max(1, duracao);
-        d.prazo = SystemClock.uptimeMillis() + Math.max(80, duracao);
+        d.prazo = SystemClock.uptimeMillis() + Math.max(5, duracao);
         dedos.put(proximoIdToque++, d);
         agendarTick();
     }
@@ -314,8 +314,8 @@ public class MapeadorService extends AccessibilityService {
         float tx = cx, ty = cy;
         float len = (float) Math.sqrt(dx * dx + dy * dy);
         if (len > 0) {
-            tx = cx + dx / len * raio * 0.8f;
-            ty = cy + dy / len * raio * 0.8f;
+            tx = cx + dx / len * raio * 1.0f;
+            ty = cy + dy / len * raio * 1.0f;
         }
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         float margem = 48 * dm.density;
@@ -852,11 +852,13 @@ public class MapeadorService extends AccessibilityService {
         float margem = 40 * getResources().getDisplayMetrics().density;
         if (vistaX + dx * kx < margem || vistaY + dy * ky < margem
                 || vistaX + dx * kx > real.x - margem || vistaY + dy * ky > real.y - margem) {
+            // o novo dedo já nasce com o movimento deste quadro, para não perder o giro (sem pulo)
+            float ax = vistaOx + dx * kx, ay = vistaOy + dy * ky;
             d.solto = true;
             idVista++;
-            dedos.put(idVista, new Dedo(vistaOx, vistaOy));
-            vistaX = vistaOx;
-            vistaY = vistaOy;
+            dedos.put(idVista, new Dedo(ax, ay));
+            vistaX = ax;
+            vistaY = ay;
             enviarAgora();
             return;
         }
