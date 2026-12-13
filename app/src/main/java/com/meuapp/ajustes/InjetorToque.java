@@ -6,15 +6,27 @@ import android.view.InputEvent;
 import android.view.MotionEvent;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FileWriter;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.lang.reflect.Method;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 // Roda como shell (iniciado pelo Shizuku com app_process). Lê do stdin linhas no formato:
 //   F n id x y id x y ...
-// onde n é a quantidade de dedos ativos e cada dedo tem um id (slot) e a posição na tela em pixels.
-// Injeta no sistema UM fluxo de toque com todos os dedos juntos. Quem sai da lista é levantado.
+// onde n é a quantidade de dedos ativos e cada dedo tem um id e a posição na tela em pixels.
+//
+// Caminho principal (uinput): o binário "mtouch" vem dentro do APK (assets/mtouch). Ele é copiado
+// para /data/local/tmp e cria um touchscreen virtual pelo kernel. Os toques são mandados para ele.
+// Se o mtouch não puder ser iniciado, o injetor usa o caminho antigo (InjectInputEvent via Shizuku).
 // Erros são gravados em /data/local/tmp/injetor_log.txt.
 public class InjetorToque {
 
@@ -22,6 +34,7 @@ public class InjetorToque {
     private static final int ACAO_DOWN = 0, ACAO_UP = 1, ACAO_MOVE = 2;
     private static final int ACAO_POINTER_DOWN = 5, ACAO_POINTER_UP = 6, ACAO_CANCEL = 3;
     private static final String LOG = "/data/local/tmp/injetor_log.txt";
+    private static final String BINARIO = "/data/local/tmp/edusensi_mtouch";
 
     private static Object gerenciador;
     private static Method injetar;
@@ -30,6 +43,14 @@ public class InjetorToque {
     private static final float[] xs = new float[MAX];
     private static final float[] ys = new float[MAX];
     private static long tempoBaixo = 0;
+
+    // ---- caminho uinput ----
+    private static BufferedWriter escritorMtouch;
+    private static final int[] slotId = new int[MAX];      // id do dedo em cada slot (-1 = livre)
+    private static final int[] ultimoX = new int[MAX];
+    private static final int[] ultimoY = new int[MAX];
+    private static int larguraNatural = 1080, alturaNatural = 2408; // tela na orientação natural do aparelho
+    private static int rotacao = 0;                          // 0, 1 (90), 2 (180), 3 (270)
 
     public static void main(String[] args) {
         try {
@@ -45,6 +66,9 @@ public class InjetorToque {
             return;
         }
 
+        for (int i = 0; i < MAX; i++) slotId[i] = -1;
+        prepararUinput();
+
         try {
             BufferedReader r = new BufferedReader(new InputStreamReader(System.in));
             String linha;
@@ -58,10 +82,211 @@ public class InjetorToque {
         } catch (Exception erro) {
             registrar("leitura: " + erro);
         }
+        fecharUinput();
     }
 
-    // "R": cancela qualquer toque injetado que ainda esteja aberto no sistema
+    // Copia o mtouch do APK, inicia ele e lê o tamanho e a rotação da tela
+    private static void prepararUinput() {
+        try {
+            if (!extrairBinario()) return;
+            int[] tela = tamanhoTela();
+            larguraNatural = tela[0];
+            alturaNatural = tela[1];
+            rotacao = lerRotacao();
+            Process processo = new ProcessBuilder(BINARIO,
+                    String.valueOf(larguraNatural), String.valueOf(alturaNatural))
+                    .redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(new File(LOG)))
+                    .start();
+            escritorMtouch = new BufferedWriter(new OutputStreamWriter(processo.getOutputStream()));
+            registrar("uinput iniciado " + larguraNatural + "x" + alturaNatural + " rotacao " + rotacao);
+        } catch (Exception erro) {
+            escritorMtouch = null;
+            registrar("uinput indisponivel, usando injecao antiga: " + erro);
+        }
+    }
+
+    private static boolean extrairBinario() throws Exception {
+        String classpath = System.getenv("CLASSPATH");
+        if (classpath == null || classpath.isEmpty()) {
+            registrar("CLASSPATH nao encontrado");
+            return false;
+        }
+        String apk = classpath.split(":")[0];
+        new File(BINARIO).delete();
+        try (ZipFile zip = new ZipFile(apk)) {
+            ZipEntry entrada = zip.getEntry("assets/mtouch");
+            if (entrada == null) {
+                registrar("mtouch nao esta no APK");
+                return false;
+            }
+            try (InputStream in = zip.getInputStream(entrada);
+                 FileOutputStream out = new FileOutputStream(BINARIO)) {
+                byte[] buffer = new byte[65536];
+                int lidos;
+                while ((lidos = in.read(buffer)) > 0) out.write(buffer, 0, lidos);
+            }
+        }
+        new ProcessBuilder("chmod", "755", BINARIO).start().waitFor();
+        return true;
+    }
+
+    // Tamanho natural da tela (wm size). Usa "Override size" se existir, senão "Physical size"
+    private static int[] tamanhoTela() {
+        int[] padrao = {1080, 2408};
+        try {
+            Process p = new ProcessBuilder("wm", "size").redirectErrorStream(true).start();
+            BufferedReader leitor = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            String linha;
+            String achado = null;
+            while ((linha = leitor.readLine()) != null) {
+                if (linha.matches(".*\\d+x\\d+.*")) achado = linha;
+            }
+            p.waitFor();
+            if (achado != null) {
+                Matcher m = Pattern.compile("(\\d+)x(\\d+)").matcher(achado);
+                if (m.find()) {
+                    padrao[0] = Integer.parseInt(m.group(1));
+                    padrao[1] = Integer.parseInt(m.group(2));
+                }
+            }
+        } catch (Exception erro) {
+            registrar("wm size: " + erro);
+        }
+        return padrao;
+    }
+
+    // Rotação atual: 0, 1 (90), 2 (180) ou 3 (270)
+    private static int lerRotacao() {
+        try {
+            Process p = new ProcessBuilder("sh", "-c", "dumpsys window | grep mCurrentRotation")
+                    .redirectErrorStream(true).start();
+            BufferedReader leitor = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            String linha;
+            int achado = 0;
+            while ((linha = leitor.readLine()) != null) {
+                Matcher m = Pattern.compile("ROTATION_(\\d+)").matcher(linha);
+                if (m.find()) {
+                    achado = Integer.parseInt(m.group(1)) / 90;
+                    break;
+                }
+            }
+            p.waitFor();
+            return achado;
+        } catch (Exception erro) {
+            registrar("rotacao: " + erro);
+            return 0;
+        }
+    }
+
+    // Converte a posição que o app manda (orientação atual) para a orientação natural do painel
+    private static int[] converter(float x, float y) {
+        int xi = Math.round(x), yi = Math.round(y);
+        int px, py;
+        if (rotacao == 1) {
+            px = (larguraNatural - 1) - yi;
+            py = xi;
+        } else if (rotacao == 3) {
+            px = yi;
+            py = (alturaNatural - 1) - xi;
+        } else if (rotacao == 2) {
+            px = (larguraNatural - 1) - xi;
+            py = (alturaNatural - 1) - yi;
+        } else {
+            px = xi;
+            py = yi;
+        }
+        px = Math.max(0, Math.min(larguraNatural - 1, px));
+        py = Math.max(0, Math.min(alturaNatural - 1, py));
+        return new int[]{px, py};
+    }
+
+    private static int slotDe(int id) {
+        for (int s = 0; s < MAX; s++) if (slotId[s] == id) return s;
+        return -1;
+    }
+
+    private static int slotLivre() {
+        for (int s = 0; s < MAX; s++) if (slotId[s] < 0) return s;
+        return -1;
+    }
+
+    // Manda para o mtouch: D (dedo novo), U (dedo que saiu), M (dedo que mexeu)
+    private static void quadroUinput(int[] nIds, float[] nX, float[] nY, int novo) throws Exception {
+        StringBuilder saida = new StringBuilder();
+
+        // 1) dedo novo ganha um slot e encosta primeiro
+        for (int i = 0; i < novo; i++) {
+            if (slotDe(nIds[i]) >= 0) continue;
+            int s = slotLivre();
+            if (s < 0) continue;
+            slotId[s] = nIds[i];
+            int[] p = converter(nX[i], nY[i]);
+            ultimoX[s] = p[0];
+            ultimoY[s] = p[1];
+            saida.append("D ").append(s).append(' ').append(p[0]).append(' ').append(p[1]).append('\n');
+        }
+
+        // 2) dedo que saiu é levantado
+        for (int s = 0; s < MAX; s++) {
+            if (slotId[s] >= 0 && indice(nIds, novo, slotId[s]) < 0) {
+                saida.append("U ").append(s).append('\n');
+                slotId[s] = -1;
+            }
+        }
+
+        // 3) dedo que mexeu manda posição nova
+        for (int i = 0; i < novo; i++) {
+            int s = slotDe(nIds[i]);
+            if (s < 0) continue;
+            int[] p = converter(nX[i], nY[i]);
+            if (p[0] != ultimoX[s] || p[1] != ultimoY[s]) {
+                ultimoX[s] = p[0];
+                ultimoY[s] = p[1];
+                saida.append("M ").append(s).append(' ').append(p[0]).append(' ').append(p[1]).append('\n');
+            }
+        }
+
+        if (saida.length() > 0) {
+            escritorMtouch.write(saida.toString());
+            escritorMtouch.flush();
+        }
+    }
+
+    // Solta todos os dedos do uinput e encerra o mtouch (ele destrói o dispositivo virtual ao sair)
+    private static void fecharUinput() {
+        if (escritorMtouch == null) return;
+        try {
+            StringBuilder saida = new StringBuilder();
+            for (int s = 0; s < MAX; s++) {
+                if (slotId[s] >= 0) {
+                    saida.append("U ").append(s).append('\n');
+                    slotId[s] = -1;
+                }
+            }
+            escritorMtouch.write(saida.toString());
+            escritorMtouch.close();
+        } catch (Exception erro) {
+            registrar("fechar uinput: " + erro);
+        }
+        escritorMtouch = null;
+    }
+
+    // "R": cancela qualquer toque aberto
     private static void resetar() throws Exception {
+        if (escritorMtouch != null) {
+            StringBuilder saida = new StringBuilder();
+            for (int s = 0; s < MAX; s++) {
+                if (slotId[s] >= 0) {
+                    saida.append("U ").append(s).append('\n');
+                    slotId[s] = -1;
+                }
+            }
+            escritorMtouch.write(saida.toString());
+            escritorMtouch.flush();
+            registrar("reset uinput");
+            return;
+        }
         if (n == 0) {
             ids[0] = 0;
             xs[0] = 0f;
@@ -78,7 +303,7 @@ public class InjetorToque {
             resetar();
             return;
         }
-        // "M acao x y": arraste da seta como EVENTO DE MOUSE (botão esquerdo), não toque. 0=baixo, 2=move, 1=solto
+        // "M acao x y": arraste da seta como EVENTO DE MOUSE (botão esquerdo). Só funciona no menu.
         if (p.length >= 4 && p[0].equals("M")) {
             enviarMouse(Integer.parseInt(p[1]), Float.parseFloat(p[2]), Float.parseFloat(p[3]));
             return;
@@ -94,7 +319,13 @@ public class InjetorToque {
             nY[i] = Float.parseFloat(p[4 + i * 3]);
         }
 
-        // 1) quem entrou na lista é colocado no chão PRIMEIRO (troca de toque sem buraco: o novo entra antes do antigo sair)
+        if (escritorMtouch != null) {
+            quadroUinput(nIds, nX, nY, novo);
+            return;
+        }
+
+        // Caminho antigo (injectInputEvent)
+        // 1) quem entrou na lista é colocado no chão PRIMEIRO
         for (int i = 0; i < novo; i++) {
             if (indice(ids, n, nIds[i]) < 0 && n < MAX) {
                 ids[n] = nIds[i];
@@ -110,7 +341,7 @@ public class InjetorToque {
             }
         }
 
-        // 2) quem saiu da lista é levantado (de trás para frente, para não bagunçar os índices)
+        // 2) quem saiu da lista é levantado (de trás para frente)
         for (int i = n - 1; i >= 0; i--) {
             if (indice(nIds, novo, ids[i]) < 0) {
                 if (n == 1) {
@@ -168,12 +399,11 @@ public class InjetorToque {
         long agora = SystemClock.uptimeMillis();
         MotionEvent ev = MotionEvent.obtain(tempoBaixo, agora, acao, n, props, coords,
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
-        // modo 0 (assíncrono): é o modo com que o arrastar da seta ficou fluido
         injetar.invoke(gerenciador, ev, 0);
         ev.recycle();
     }
 
-    // Evento de mouse (botão esquerdo pressionado). O sistema é que converte esse fluxo em arraste.
+    // Evento de mouse (botão esquerdo pressionado)
     private static long mouseTempo = 0;
 
     private static void enviarMouse(int acao, float x, float y) throws Exception {
