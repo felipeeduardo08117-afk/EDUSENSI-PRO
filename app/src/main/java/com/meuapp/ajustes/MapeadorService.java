@@ -246,7 +246,14 @@ public class MapeadorService extends AccessibilityService {
 
     private void segurar(int tecla, Config c) {
         agendados.remove(tecla);
-        Dedo d = new Dedo(c.x, c.y);
+        float ox = 0, oy = 0;
+        if (tecla == MOUSE_1) {
+            lHomeX = c.x;
+            lHomeY = c.y;
+            ox = deslocX;
+            oy = deslocY;
+        }
+        Dedo d = new Dedo(c.x + ox, c.y + oy);
         dedos.put(tecla, d);
         agendarTick();
     }
@@ -816,6 +823,10 @@ public class MapeadorService extends AccessibilityService {
 
     // ---------- Vista (suspensão): o mouse arrasta um dedo fixo na área da vista ----------
     private static final int ID_VISTA_BASE = 3000000;
+    // tempo em que os dois dedos ficam juntos na troca da borda (o antigo fica parado e depois levanta)
+    private static final long SOBREPOSICAO_MS = 40;
+    // deslocamento acumulado da vista (o botão L segurado soma esse deslocamento à posição dele no HUD)
+    private float deslocX = 0, deslocY = 0, lHomeX = 0, lHomeY = 0;
     private int idVista = ID_VISTA_BASE;   // cada dedo da vista tem um id novo, para a troca na borda não confundir o injetor
     private boolean vistaAtiva = false;
     private float vistaOx, vistaOy;   // centro da vista (onde o dedo nasce)
@@ -843,31 +854,41 @@ public class MapeadorService extends AccessibilityService {
         android.graphics.Point real = new android.graphics.Point();
         ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(real);
 
+        float margem = 40 * getResources().getDisplayMetrics().density;
+
+        // o botão L segurado acompanha o deslocamento da vista (inclusive quando foi apertado depois do movimento)
+        deslocX += dx * kx;
+        deslocY += dy * ky;
+        Dedo l = dedos.get(MOUSE_1);
+        if (l != null && !l.solto) {
+            l.x = Math.max(margem, Math.min(real.x - margem, lHomeX + deslocX));
+            l.y = Math.max(margem, Math.min(real.y - margem, lHomeY + deslocY));
+        }
         // perto da borda: troca o dedo antes de encostar. O antigo levanta e um novo desce no ponto da vista,
         // no mesmo quadro, então o giro continua sem pausa. No meio da tela não há troca.
-        float margem = 40 * getResources().getDisplayMetrics().density;
         if (vistaX + dx * kx < margem || vistaY + dy * ky < margem
                 || vistaX + dx * kx > real.x - margem || vistaY + dy * ky > real.y - margem) {
-            // o novo dedo já nasce com o movimento deste quadro, para não perder o giro (sem pulo)
+            // sobreposição: o novo dedo desce primeiro (no ponto da vista) e o antigo fica parado
+            // por um instante antes de levantar. Os dois ficam na tela ao mesmo tempo, sem pausa.
             float ax = vistaOx + dx * kx, ay = vistaOy + dy * ky;
-            d.solto = true;
+            final Dedo antigo = d;
+            antigo.x = vistaX;
+            antigo.y = vistaY;
             idVista++;
             dedos.put(idVista, new Dedo(ax, ay));
             vistaX = ax;
             vistaY = ay;
             enviarAgora();
+            handler.postDelayed(() -> {
+                antigo.solto = true;
+                enviarAgora();
+            }, SOBREPOSICAO_MS);
             return;
         }
         vistaX += dx * kx;
         vistaY += dy * ky;
         d.x = vistaX;
         d.y = vistaY;
-        // o botão L segurado acompanha a vista, como o botão de atirar do Free Fire
-        Dedo l = dedos.get(MOUSE_1);
-        if (l != null && !l.solto) {
-            l.x = Math.max(margem, Math.min(real.x - margem, l.x + dx * kx));
-            l.y = Math.max(margem, Math.min(real.y - margem, l.y + dy * ky));
-        }
         enviarAgora();
     }
 
@@ -902,6 +923,10 @@ public class MapeadorService extends AccessibilityService {
 
     private void soltarVista() {
         vistaAtiva = false;
+        lHomeX += deslocX;
+        lHomeY += deslocY;
+        deslocX = 0;
+        deslocY = 0;
         Dedo d = dedos.get(idVista);
         if (d != null) d.solto = true;
         enviarAgora();
