@@ -1515,8 +1515,8 @@ public class MapeadorOverlay {
                         + "o mouse gira a câmera a partir do Vista.",
                 11, 0xFF8A8A99, Typeface.NORMAL));
         conteudoVista.addView(tile("Tecla para suspender", subSuspender(), this::capturarSuspensao));
-        conteudoVista.addView(linhaNum("Sensibilidade X (%)", 10, 1000, 1, 0, numPref("vista_sensx", 500), null));
-        conteudoVista.addView(linhaNum("Sensibilidade Y (%)", 10, 1000, 1, 0, numPref("vista_sensy", 500), null));
+        conteudoVista.addView(linhaNum("Sensibilidade X (%)", 10, 2000, 1, 0, numPref("vista_sensx", 500), null));
+        conteudoVista.addView(linhaNum("Sensibilidade Y (%)", 10, 2000, 1, 0, numPref("vista_sensy", 500), null));
         conteudoVista.addView(tile("Apagar vista", "Remove a vista da tela", () -> {
             prefs.edit().remove("vista").apply();
             redesenharBolhas();
