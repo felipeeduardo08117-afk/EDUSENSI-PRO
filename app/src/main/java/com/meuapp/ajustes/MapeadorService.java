@@ -880,11 +880,11 @@ public class MapeadorService extends AccessibilityService {
     private void aplicarPassoVista() {
         if (!vistaEmCurso) { pendX = 0; pendY = 0; return; }
         float dens = getResources().getDisplayMetrics().density;
-        float passo = 6 * dens;
-        float sx = Math.max(-passo, Math.min(passo, pendX));
-        float sy = Math.max(-passo, Math.min(passo, pendY));
-        pendX -= sx;
-        pendY -= sy;
+        // anda tudo de uma vez, sem fila: o dedo para junto com o mouse, sem cauda depois que o mouse para
+        float sx = pendX;
+        float sy = pendY;
+        pendX = 0;
+        pendY = 0;
         if (sx == 0 && sy == 0) return;
 
         boolean quadroLigado = prefs.getBoolean("vista_quadro_on", false);
