@@ -742,6 +742,7 @@ public class MapeadorService extends AccessibilityService {
 
     public void fecharOverlay() {
         modoCamera = false;
+        vistaAtiva = false;
         liberarTudoInjecao();
         dedos.clear();
         if (overlay != null) {
@@ -750,11 +751,92 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    // Modo de suspensão: esconde a seta e avisa o overlay. (A vista foi removida nesta versão.)
+    // Modo de suspensão: liga a vista (o mouse gira a câmera) e esconde a seta
     private boolean modoCamera = false;
 
-    // Movimento do mouse: sem vista nesta versão. Mantido porque o overlay ainda chama este método.
+    // ---------- Vista (suspensão): o mouse arrasta um dedo fixo na área da vista ----------
+    private static final int ID_VISTA_BASE = 3000000;
+    private int idVista = ID_VISTA_BASE;   // cada dedo da vista tem um id novo, para a troca na borda não confundir o injetor
+    private boolean vistaAtiva = false;
+    private float vistaOx, vistaOy;   // centro da vista (onde o dedo nasce)
+    private float vistaX, vistaY;     // posição atual do dedo da vista
+
+    // Cada movimento do mouse anda o dedo na hora, igual à seta (sem esperar o relógio).
+    // Sem barreira: quando o dedo sai da área, ele é trocado por um dedo novo no centro
+    // no mesmo quadro (o antigo levanta e o novo desce juntos), e o giro continua.
     void mouseMovido(float dx, float dy) {
+        if (!modoCamera || !vistaAtiva) return;
+        Dedo d = dedos.get(idVista);
+        if (d == null || d.solto) return;
+
+        float kx = prefs.getInt("vista_sensx", 100) / 100f;
+        float ky = prefs.getInt("vista_sensy", 100) / 100f;
+        float dens = getResources().getDisplayMetrics().density;
+        boolean quadroLigado = prefs.getBoolean("vista_quadro_on", false);
+        float meiaW, meiaH;
+        if (quadroLigado) {
+            int qw = prefs.getInt("vista_quadro_w", 220);
+            int qh = prefs.getInt("vista_quadro_h", 110);
+            kx *= 220f / qw;
+            ky *= 110f / qh;
+            meiaW = qw * dens / 2f;
+            meiaH = qh * dens / 2f;
+        } else {
+            meiaW = 110 * dens;
+            meiaH = 110 * dens;
+        }
+
+        float nx = vistaX + dx * kx;
+        float ny = vistaY + dy * ky;
+        boolean fora;
+        if (quadroLigado) {
+            fora = Math.abs(nx - vistaOx) > meiaW || Math.abs(ny - vistaOy) > meiaH;
+        } else {
+            fora = Math.hypot(nx - vistaOx, ny - vistaOy) > meiaW;
+        }
+
+        if (fora) {
+            // troca o dedo: o antigo sai na posição atual e o novo entra no centro, no mesmo quadro
+            d.solto = true;
+            idVista++;
+            dedos.put(idVista, new Dedo(vistaOx, vistaOy));
+            vistaX = vistaOx;
+            vistaY = vistaOy;
+            enviarAgora();
+            return;
+        }
+
+        vistaX = nx;
+        vistaY = ny;
+        d.x = nx;
+        d.y = ny;
+        enviarAgora();
+    }
+
+    private void iniciarVista() {
+        String v = prefs.getString("vista", null);
+        if (v == null) return;
+        String[] p = v.split("\\|");
+        if (p.length < 2) return;
+        try {
+            vistaOx = Float.parseFloat(p[0]);
+            vistaOy = Float.parseFloat(p[1]);
+        } catch (NumberFormatException erro) {
+            return;
+        }
+        vistaX = vistaOx;
+        vistaY = vistaOy;
+        vistaAtiva = true;
+        idVista++;
+        dedos.put(idVista, new Dedo(vistaOx, vistaOy));
+        enviarAgora();
+    }
+
+    private void soltarVista() {
+        vistaAtiva = false;
+        Dedo d = dedos.get(idVista);
+        if (d != null) d.solto = true;
+        enviarAgora();
     }
 
     private boolean temToqueTemporizado() {
@@ -766,6 +848,8 @@ public class MapeadorService extends AccessibilityService {
 
     void alternarSuspensao() {
         modoCamera = !modoCamera;
+        if (modoCamera) iniciarVista();
+        else soltarVista();
         if (overlay != null) overlay.modoCamera(modoCamera);
     }
 
