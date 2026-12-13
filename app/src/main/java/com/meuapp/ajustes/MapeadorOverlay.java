@@ -28,6 +28,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.SeekBar;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -202,6 +203,8 @@ public class MapeadorOverlay {
         cartao.setVisibility(View.GONE);
         menuRaiz.addView(botaoE);
         menuRaiz.addView(cartao);
+        // ao entrar no jogo o ícone do menu fica escondido; a tecla F1 mostra
+        menuRaiz.setVisibility(View.GONE);
 
         menuPar = parametros(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, BASE);
         menuPar.gravity = Gravity.TOP | Gravity.START;
@@ -741,14 +744,40 @@ public class MapeadorOverlay {
 
     // ---------- Botão E e cartão da central ----------
 
+    // Ícone do menu: é o mesmo ícone do app (o que aparece na tela inicial)
     private LinearLayout criarBotaoE() {
-        TextView t = texto("E", 20, Color.WHITE, Typeface.BOLD);
-        t.setGravity(Gravity.CENTER);
-        t.setBackground(oval(0xFFE5233A));
+        ImageView t = new ImageView(servico);
+        t.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        try {
+            t.setImageDrawable(servico.getPackageManager().getApplicationIcon(servico.getPackageName()));
+        } catch (android.content.pm.PackageManager.NameNotFoundException erro) {
+            t.setImageResource(android.R.drawable.sym_def_app_icon);
+        }
         LinearLayout caixa = new LinearLayout(servico);
         caixa.addView(t, new LinearLayout.LayoutParams(dp(56), dp(56)));
         t.setOnTouchListener(new Arrasto(() -> abrirCartao(true)));
         return caixa;
+    }
+
+    // Mostra o ícone do menu (usado por Jogar com mapeador). O F1 continua alternando.
+    void mostrarIcone(boolean v) {
+        if (menuRaiz == null) return;
+        menuRaiz.setVisibility(v ? View.VISIBLE : View.GONE);
+        atualizarMenu();
+        atualizarCaptura();
+    }
+
+    // F1: mostra ou esconde o ícone do menu. Ao esconder, a central fecha junto.
+    void alternarIcone() {
+        if (menuRaiz == null) return;
+        if (menuRaiz.getVisibility() == View.VISIBLE) {
+            if (cartaoAberto()) abrirCartao(false);
+            menuRaiz.setVisibility(View.GONE);
+        } else {
+            menuRaiz.setVisibility(View.VISIBLE);
+        }
+        atualizarMenu();
+        atualizarCaptura();
     }
 
     private void abrirCartao(boolean abrir) {
@@ -943,9 +972,6 @@ public class MapeadorOverlay {
             capturarSuspensao();
         });
         paginaAjustes.addView(suspenderTile);
-        // TESTE temporário: abre o jogo em janela flutuante pelo Shizuku
-        paginaAjustes.addView(tile("Teste: janela flutuante", "Abre o jogo em janela flutuante",
-                () -> servico.abrirJanelaFlutuante(pacote)));
         paginaAjustes.addView(tile("Motor de gestos", prefs.getInt("motor_continuo", 1) == 1
                 ? "Contínuo (novo). Toque para usar o atual." : "Atual. Toque para usar o contínuo (novo).", () -> {
             prefs.edit().putInt("motor_continuo", prefs.getInt("motor_continuo", 1) == 1 ? 0 : 1).apply();
@@ -1249,7 +1275,7 @@ public class MapeadorOverlay {
 
     private void atualizarTxtFps() {
         if (txtFps != null) {
-            txtFps.setText(FpsService.ligado ? "Ligado. Toque para desligar." : "Desligado. Toque para ligar.");
+            txtFps.setText(prefs.getBoolean("fps_on", true) ? "Ligado. Toque para desligar." : "Desligado. Toque para ligar.");
         }
     }
 
@@ -2060,19 +2086,18 @@ public class MapeadorOverlay {
     }
 
     private void alternarFps() {
-        if (FpsService.ligado) {
-            servico.stopService(new Intent(servico, FpsService.class));
-            toast("Contador de FPS desligado.");
-        } else if (!Settings.canDrawOverlays(servico)) {
+        boolean ligar = !prefs.getBoolean("fps_on", true);
+        if (ligar && !Settings.canDrawOverlays(servico)) {
             toast("Ative 'Sobrepor a outros apps' para o contador aparecer.");
             Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + servico.getPackageName()));
             i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             servico.startActivity(i);
-        } else {
-            servico.startForegroundService(new Intent(servico, FpsService.class));
-            toast("Contador de FPS ligado. Se aparecer 'FPS --', ative o Shizuku.");
+            return;
         }
+        prefs.edit().putBoolean("fps_on", ligar).apply();
+        FpsService.aplicar(servico);
+        toast(ligar ? "Contador de FPS ligado. Se aparecer 'FPS --', ative o Shizuku." : "Contador de FPS desligado.");
         tela.postDelayed(this::atualizarTxtFps, 800);
     }
 }
