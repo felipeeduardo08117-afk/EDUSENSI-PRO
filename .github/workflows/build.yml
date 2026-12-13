@@ -7,6 +7,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r26d
+      - name: Compilar mtouch e colocar nos assets do APK
+        run: |
+          mkdir -p app/src/main/assets
+          "${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" -static -O2 -o app/src/main/assets/mtouch tools/mtouch.c
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -19,15 +27,3 @@ jobs:
         with:
           name: EdusensiPro-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-      - uses: nttld/setup-ndk@v1
-        id: ndk
-        with:
-          ndk-version: r26d
-      - name: Compilar mtouch (uinput)
-        run: |
-          mkdir -p out
-          "${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" -static -O2 -o out/mtouch tools/mtouch.c
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mtouch-binario
-          path: out/mtouch
