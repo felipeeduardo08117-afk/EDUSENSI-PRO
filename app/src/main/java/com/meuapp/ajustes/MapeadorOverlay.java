@@ -529,7 +529,8 @@ public class MapeadorOverlay {
         // perto da borda com o botão esquerdo apertado: antecipa a troca do toque (sem pausa)
         float margem = dp(40);
         boolean perto = nx < margem || ny < margem || nx > real.x - tam - margem || ny > real.y - tam - margem;
-        if (perto && servico != null && servico.cliqueAtivo()) {
+        // a troca antecipada só vale no jogo: com o menu aberto ou editando o HUD, a seta fica onde está
+        if (perto && servico != null && servico.cliqueAtivo() && !cartaoAberto() && !editando) {
             setaX = real.x / 2f;
             setaY = real.y / 2f;
             seta.invalidate();
@@ -989,7 +990,7 @@ public class MapeadorOverlay {
         for (LinearLayout q : todasPaginas) q.setVisibility(q == p ? View.VISIBLE : View.GONE);
         if (p == paginaPrincipal) atualizarTxtFps();
         // Editar HUD (e o gabarito do teclado, que também edita as teclas): as bolinhas precisam receber o toque
-        if (p == paginaHud || p == paginaTeclas) setEdicao(true);
+        setEdicao(p == paginaHud || p == paginaTeclas);
         if (p == paginaPerfil) atualizarPerfis();
         if (p == paginaAjustes) recarregarSeta();   // pega a skin importada, se acabou de importar
         if (p != paginaPerfil) fecharColar();
