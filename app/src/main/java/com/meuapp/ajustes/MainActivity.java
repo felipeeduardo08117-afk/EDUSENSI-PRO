@@ -430,6 +430,8 @@ public class MainActivity extends Activity {
         cartao(pagina[1], "Desempenho");
         TextView d1 = texto("Ligue o que quiser. Cada opção pode ser desligada depois.", 12);
         d1.setTextColor(0xFF8A8A99);
+        opcaoContador("Contador de FPS", "Mostra os quadros por segundo do jogo no canto da tela.", "fps_on", true);
+        opcaoContador("Contador de temperatura", "Mostra a temperatura do processador ao lado do FPS, no mesmo estilo. Se o FPS estiver desligado, aparece só a temperatura.", "temp_on", false);
         opcao("Reduzir animações de tela", "Desliga as animações do sistema.", "anim",
                 "settings put global window_animation_scale 0.0; settings put global transition_animation_scale 0.0; settings put global animator_duration_scale 0.0",
                 "settings put global window_animation_scale 1.0; settings put global transition_animation_scale 1.0; settings put global animator_duration_scale 1.0");
@@ -974,6 +976,26 @@ public class MainActivity extends Activity {
     }
 
     // Abre o jogo, liga o contador de FPS e mostra a janela flutuante do Mouse Pro
+    // Jogar: abre o jogo normal, sem mapeador e sem menu. Só o contador (se estiver ligado em Desempenho).
+    private void jogarNormal(String pacote, boolean turbo) {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        jogar(pacote, turbo);
+        iniciarContador();
+    }
+
+    // Liga o contador de FPS/temperatura, se alguma das opções estiver ligada em Desempenho
+    private void iniciarContador() {
+        if (!FpsService.algumAtivo(prefs) || FpsService.ligado) return;
+        if (Settings.canDrawOverlays(this)) {
+            startForegroundService(new Intent(this, FpsService.class));
+        } else {
+            aviso("Contador sem permissão: ative 'Sobrepor a outros apps' para o Edusensi.");
+        }
+    }
+
     private void abrirComMapeador(String pacote) {
         abrirComMapeador(pacote, false);
     }
@@ -985,15 +1007,9 @@ public class MainActivity extends Activity {
             return;
         }
         jogar(pacote, turbo);
-        if (!FpsService.ligado) {
-            if (Settings.canDrawOverlays(this)) {
-                startForegroundService(new Intent(this, FpsService.class));
-            } else {
-                aviso("Contador de FPS sem permissão: ative 'Sobrepor a outros apps' para o Edusensi.");
-            }
-        }
+        iniciarContador();
         tela.postDelayed(() -> {
-            if (MapeadorService.ativo != null) MapeadorService.ativo.abrirOverlay(pacote);
+            if (MapeadorService.ativo != null) MapeadorService.ativo.abrirOverlay(pacote, true);
         }, 1500);
     }
 
@@ -1126,6 +1142,10 @@ public class MainActivity extends Activity {
         final AlertDialog[] dlg = new AlertDialog[1];
         Button jogarB = criarBotao("JOGAR", () -> {
             dlg[0].dismiss();
+            jogarNormal(pacote, false);
+        });
+        Button comMapeador = criarBotao("JOGAR COM MAPEADOR", () -> {
+            dlg[0].dismiss();
             abrirComMapeador(pacote, false);
         });
         Button turbo = criarBotao("TURBINAR E JOGAR", () -> {
@@ -1136,8 +1156,11 @@ public class MainActivity extends Activity {
         lp1.topMargin = (int) (12 * dens);
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(-1, -2);
         lp2.topMargin = (int) (12 * dens);
+        LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(-1, -2);
+        lp3.topMargin = (int) (12 * dens);
         caixa.addView(jogarB, lp1);
-        caixa.addView(turbo, lp2);
+        caixa.addView(comMapeador, lp2);
+        caixa.addView(turbo, lp3);
         dlg[0] = new AlertDialog.Builder(this).setView(caixa).create();
         dlg[0].show();
     }
@@ -1161,7 +1184,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(nome(pacote))
                 .setItems(opcoes, (d, n) -> {
-                    if (n == 0) jogar(pacote, false);
+                    if (n == 0) jogarNormal(pacote, false);
                     if (n == 1) jogar(pacote, true);
                     if (n == 2) abrirComMapeador(pacote);
                     if (n == 3) {
@@ -1833,6 +1856,44 @@ public class MainActivity extends Activity {
     }
 
     private final List<Switch> opcoes = new ArrayList<>();
+
+    // Liga ou desliga um contador (FPS ou temperatura). Para ligar, pede a permissão de aparecer sobre outros apps.
+    private void opcaoContador(String titulo, String descricao, String chave, boolean padrao) {
+        LinearLayout l = linha();
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(0, 12, 0, 12);
+        LinearLayout textos = new LinearLayout(this);
+        textos.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(titulo);
+        t.setTextSize(15);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.WHITE);
+        TextView d = new TextView(this);
+        d.setText(descricao);
+        d.setTextSize(12);
+        d.setTextColor(0xFF8A8A99);
+        textos.addView(t);
+        textos.addView(d);
+        l.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs.getBoolean(chave, padrao));
+        sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
+        sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
+        sw.setOnCheckedChangeListener((x, ligado) -> {
+            if (ligado && !Settings.canDrawOverlays(this)) {
+                x.setChecked(false);
+                aviso("Permita aparecer sobre outros apps para o contador");
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            prefs.edit().putBoolean(chave, ligado).apply();
+            FpsService.aplicar(this);
+        });
+        l.addView(sw);
+        raiz.addView(l);
+    }
 
     private void opcao(String titulo, String descricao, String chave, String ligar, String desligar) {
         LinearLayout l = linha();
