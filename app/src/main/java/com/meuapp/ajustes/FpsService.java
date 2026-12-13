@@ -38,6 +38,10 @@ public class FpsService extends Service {
     private SharedPreferences prefs;
     private volatile boolean rodando = false;
     private Thread medidor;
+    private Thread medidorTemp;
+    private volatile String fpsTexto = "FPS --";
+    private volatile String tempTexto = "T --";
+    private boolean mostrarFps = true, mostrarTemp = false;
 
     @Override
     public IBinder onBind(Intent i) {
@@ -61,6 +65,14 @@ public class FpsService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        // Mostra o FPS, a temperatura ou os dois (conforme o menu Desempenho). Se nenhum estiver ligado, desliga.
+        mostrarFps = fpsOn(prefs);
+        mostrarTemp = tempOn(prefs);
+        if (!mostrarFps && !mostrarTemp) {
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (contador == null) {
             try {
                 criarContador();
@@ -74,8 +86,15 @@ public class FpsService extends Service {
         if (!rodando) {
             rodando = true;
             ligado = true;
-            medidor = new Thread(this::medir);
-            medidor.start();
+            atualizarTexto();
+            if (mostrarFps) {
+                medidor = new Thread(this::medir);
+                medidor.start();
+            }
+            if (mostrarTemp) {
+                medidorTemp = new Thread(this::medirTemperatura);
+                medidorTemp.start();
+            }
         }
         return START_NOT_STICKY;
     }
@@ -116,6 +135,28 @@ public class FpsService extends Service {
             return true;
         });
         janelas.addView(contador, posicao);
+    }
+
+    static boolean fpsOn(SharedPreferences p) {
+        return p.getBoolean("fps_on", true);
+    }
+
+    static boolean tempOn(SharedPreferences p) {
+        return p.getBoolean("temp_on", false);
+    }
+
+    static boolean algumAtivo(SharedPreferences p) {
+        return fpsOn(p) || tempOn(p);
+    }
+
+    // Liga, desliga ou troca o que aparece no contador (reinicia o serviço para aplicar)
+    static void aplicar(final android.content.Context c) {
+        c.stopService(new Intent(c, FpsService.class));
+        SharedPreferences p = c.getSharedPreferences("config", android.content.Context.MODE_PRIVATE);
+        if (algumAtivo(p)) {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                    () -> c.startForegroundService(new Intent(c, FpsService.class)), 300);
+        }
     }
 
     private String comando(String c) {
@@ -183,11 +224,50 @@ public class FpsService extends Service {
     private String ultimo = "";
 
     private void postar(String t) {
+        fpsTexto = t;
+        atualizarTexto();
+    }
+
+    // Junta o FPS e a temperatura no mesmo contador, com o mesmo estilo
+    private synchronized void atualizarTexto() {
+        StringBuilder s = new StringBuilder();
+        if (mostrarFps) s.append(fpsTexto);
+        if (mostrarFps && mostrarTemp) s.append("   ");
+        if (mostrarTemp) s.append(tempTexto);
+        String t = s.toString();
         if (t.equals(ultimo)) return;
         ultimo = t;
         tela.post(() -> {
             if (contador != null) contador.setText(t);
         });
+    }
+
+    // Temperatura do processador, 1 vez a cada 2 segundos
+    private void medirTemperatura() {
+        while (rodando) {
+            int c = lerTemperaturaCpu();
+            tempTexto = c < 0 ? "T --" : "T " + c + "°";
+            atualizarTexto();
+            if (!dormir(2000)) return;
+        }
+    }
+
+    // Lê as zonas térmicas do sistema pelo Shizuku e pega a maior temperatura das zonas de CPU
+    private int lerTemperaturaCpu() {
+        String saida = comando("for z in /sys/class/thermal/thermal_zone*; do echo $z $(cat $z/type | tr ' ' _) $(cat $z/temp); done");
+        int maior = -1;
+        for (String linha : saida.split("\n")) {
+            String[] p = linha.trim().split(" ");
+            if (p.length < 3 || !p[1].toLowerCase().contains("cpu")) continue;
+            try {
+                int v = Integer.parseInt(p[2].trim());
+                if (v > 1000) v = v / 1000;   // algumas zonas dão em milésimos de grau
+                maior = Math.max(maior, v);
+            } catch (NumberFormatException erro) {
+                // zona sem leitura: ignora
+            }
+        }
+        return maior;
     }
 
     // Um processo só lê todas as camadas escolhidas, 1 vez por segundo
@@ -244,9 +324,7 @@ public class FpsService extends Service {
             Map<String, Integer> quadros = ler(saida);
             if (tempoAntes != 0) {
                 String texto = calcularEstatistica(antes, quadros, (agora - tempoAntes) / 1e9);
-                tela.post(() -> {
-                    if (contador != null) contador.setText(texto);
-                });
+                postar(texto);
             }
             antes = quadros;
             tempoAntes = agora;
@@ -375,6 +453,7 @@ public class FpsService extends Service {
         rodando = false;
         ligado = false;
         if (medidor != null) medidor.interrupt();
+        if (medidorTemp != null) medidorTemp.interrupt();
         Process fl = fluxo;
         if (fl != null) fl.destroy();
         if (contador != null) janelas.removeView(contador);
