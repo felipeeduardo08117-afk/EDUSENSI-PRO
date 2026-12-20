@@ -82,7 +82,7 @@ public class FpsService extends Service {
                 return START_NOT_STICKY;
             }
         }
-        contador.setTextSize(prefs.getInt("fps_tamanho", 14));
+        contador.setTextSize(prefs.getInt("fps_tamanho", 16));
         if (!rodando) {
             rodando = true;
             ligado = true;
@@ -252,22 +252,49 @@ public class FpsService extends Service {
         }
     }
 
-    // Lê as zonas térmicas do sistema pelo Shizuku e pega a maior temperatura das zonas de CPU
+    private boolean zonasSalvas = false;
+
+    // Lê todas as zonas térmicas pelo Shizuku e pega a mais quente entre CPU e GPU
     private int lerTemperaturaCpu() {
         String saida = comando("for z in /sys/class/thermal/thermal_zone*; do echo $z $(cat $z/type | tr ' ' _) $(cat $z/temp); done");
+        if (!zonasSalvas) {
+            zonasSalvas = true;
+            salvarZonas(saida);
+        }
         int maior = -1;
         for (String linha : saida.split("\n")) {
             String[] p = linha.trim().split(" ");
-            if (p.length < 3 || !p[1].toLowerCase().contains("cpu")) continue;
+            if (p.length < 3 || !eCpuOuGpu(p[1])) continue;
             try {
                 int v = Integer.parseInt(p[2].trim());
                 if (v > 1000) v = v / 1000;   // algumas zonas dão em milésimos de grau
+                if (v < 0 || v > 110) continue; // leitura absurda: ignora
                 maior = Math.max(maior, v);
             } catch (NumberFormatException erro) {
                 // zona sem leitura: ignora
             }
         }
         return maior;
+    }
+
+    private static boolean eCpuOuGpu(String tipo) {
+        String t = tipo.toLowerCase();
+        return t.contains("cpu") || t.contains("gpu") || t.contains("mali") || t.contains("tsens")
+                || t.contains("soc") || t.contains("big") || t.contains("little");
+    }
+
+    // Guarda a lista completa das zonas em um arquivo, para conferir qual sensor é cada um
+    private void salvarZonas(String saida) {
+        try {
+            java.io.File pasta = getExternalFilesDir(null);
+            if (pasta == null) return;
+            java.io.FileWriter w = new java.io.FileWriter(new java.io.File(pasta, "temperaturas.txt"));
+            w.write("zona tipo temperatura_bruta\n");
+            w.write(saida);
+            w.close();
+        } catch (java.io.IOException erro) {
+            // sem permissão de escrita: segue sem o arquivo
+        }
     }
 
     // Um processo só lê todas as camadas escolhidas, 1 vez por segundo
