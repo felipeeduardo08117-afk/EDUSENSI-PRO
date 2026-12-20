@@ -164,6 +164,10 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("config", MODE_PRIVATE);
+        // Contador de FPS no tamanho 16 (troca só uma vez; depois o slider manda de novo)
+        if (!prefs.getBoolean("fps16", false)) {
+            prefs.edit().putInt("fps_tamanho", 16).putBoolean("fps16", true).apply();
+        }
         startService(new Intent(this, LimpezaService.class));
 
         // Em paisagem: coluna da esquerda (logo, status e abas) + coluna da direita (conteúdo).
@@ -264,7 +268,8 @@ public class MainActivity extends Activity {
         paginas.setPadding(0, 0, 0, 80);
         scroll.addView(paginas);
 
-        String[] nomes = {"Tela", "Desempenho", "Processos", "Turbo"};
+        // Só a aba Limpeza aparece. As outras páginas (Tela, Desempenho, Processos) continuam no código, escondidas.
+        String[] nomes = {"Tela", "Desempenho", "Processos", "Limpeza"};
         LinearLayout[] pagina = new LinearLayout[nomes.length];
         Button[] aba = new Button[nomes.length];
         float densidadeAba = getResources().getDisplayMetrics().density;
@@ -280,6 +285,11 @@ public class MainActivity extends Activity {
                 }
                 scroll.scrollTo(0, 0);
             });
+            if (i < nomes.length - 1) {
+                pagina[i].setVisibility(View.GONE);
+                continue;
+            }
+            pintar(aba[i], DESTAQUE);
             aba[i].setTextSize(13);
             aba[i].setTypeface(Typeface.DEFAULT_BOLD);
             int padAba = (int) (18 * densidadeAba);
@@ -497,23 +507,26 @@ public class MainActivity extends Activity {
         d3.setTextColor(0xFF8A8A99);
 
 
-        cartao(pagina[2], "Processos (CPU e RAM)");
-        TextView pInfo = texto("Mostra os apps que mais usam processador e RAM agora. Fechar aqui é igual a fechar pelo botão Recentes; suspender impede o app de rodar até você fechar o Edusensi.", 12);
+        // Varredura: mostra os apps que mais usam processador e RAM agora
+        cartao(pagina[3], "Varredura de apps (CPU e RAM)");
+        TextView pInfo = texto("Mostra os apps que mais usam processador e RAM agora. Forçar parada fecha o app na hora; suspender impede o app de rodar até você reativar.", 12);
         pInfo.setTextColor(0xFF8A8A99);
-        botao("Atualizar lista", this::atualizarProcessos);
+        botao("Varrer agora", this::atualizarProcessos);
         processosLista = new LinearLayout(this);
         processosLista.setOrientation(LinearLayout.VERTICAL);
         raiz.addView(processosLista);
-        botao("Fechar selecionados agora", () -> acaoProcessos(false));
+        botao("Forçar parada dos selecionados", () -> acaoProcessos(false));
         botao("Suspender selecionados", () -> acaoProcessos(true));
         TextView pInfo2 = texto("Suspender volta ao normal sozinho quando você fecha o Edusensi.", 12);
         pInfo2.setTextColor(0xFF8A8A99);
-        botao("Limpar RAM do sistema", () -> rodarComRam("pm trim-caches 999G; am kill-all", "Limpeza de RAM"));
 
-        cartao(pagina[3], "Limpeza");
+        cartao(pagina[3], "Limpeza de memória");
+        botao("Limpar RAM do sistema", () -> rodarComRam("pm trim-caches 999G; am kill-all", "Limpeza de RAM"));
         botao("Limpar cache de todos os apps", () -> rodar("pm trim-caches 999G && echo Cache limpo"));
         botao("Fechar apps em segundo plano",
                 () -> rodar("am kill-all && echo Apps em segundo plano fechados"));
+        botao("Forçar parada de todos os apps de terceiros", () -> rodar(
+                "for p in $(pm list packages -3 | cut -d: -f2 | grep -v -e com.meuapp.ajustes -e moe.shizuku); do am force-stop $p; done; echo Apps de terceiros parados"));
 
         cartao(pagina[3], "Suspender apps");
         texto("App suspenso não abre nem notifica até ser reativado.", 12);
@@ -521,8 +534,9 @@ public class MainActivity extends Activity {
         botao("Reativar todos os apps", () -> rodar(
                 "for p in $(pm list packages -3 | cut -d: -f2); do pm unsuspend $p >/dev/null; done; echo Apps reativados"));
 
-        cartao(pagina[3], "Máximo desempenho");
-        texto("Na aba Desempenho, toque no jogo e escolha Turbo. Ele libera o limite de 60 FPS do Android 15+ e usa a taxa da aba Tela (padrão 120 Hz; Auto não mexe).", 12);
+        cartao(pagina[3], "Restaurar e outros");
+        botao("Restaurar tudo ao original agora", this::restaurarTudoAgora);
+        texto("Use se o celular continuar lento depois de fechar o Edusensi. Desfaz os ajustes que ficaram ligados.", 12);
         botao("Compilar meus jogos (demora, faça 1 vez)", this::compilarJogos);
 
         cartao(paginas, "Resultado dos comandos");
