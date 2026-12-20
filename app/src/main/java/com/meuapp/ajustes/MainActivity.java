@@ -1460,59 +1460,172 @@ public class MainActivity extends Activity {
 
     private void escolherSuspensos() {
         aviso("Carregando apps...");
-        fila.execute(() -> {
-            String teclado = Settings.Secure.getString(getContentResolver(),
-                    Settings.Secure.DEFAULT_INPUT_METHOD);
-            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-            TreeMap<String, String> nomePorPacote = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-            for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
-                String pacote = r.activityInfo.packageName;
-                boolean sistema = (r.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                if ((sistema && !SISTEMA_PERMITIDO.contains(pacote)) || pacote.equals(getPackageName())
-                        || pacote.equals("moe.shizuku.privileged.api")
-                        || (teclado != null && teclado.startsWith(pacote + "/"))
-                        || jogos().contains(pacote)) {
-                    continue;
+        new Thread(() -> {
+            try {
+                String teclado = Settings.Secure.getString(getContentResolver(),
+                        Settings.Secure.DEFAULT_INPUT_METHOD);
+                Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                TreeMap<String, String> nomePorPacote = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+                for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
+                    String pacote = r.activityInfo.packageName;
+                    boolean sistema = (r.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                    if ((sistema && !SISTEMA_PERMITIDO.contains(pacote)) || pacote.equals(getPackageName())
+                            || pacote.equals("moe.shizuku.privileged.api")
+                            || (teclado != null && teclado.startsWith(pacote + "/"))
+                            || jogos().contains(pacote)) {
+                        continue;
+                    }
+                    nomePorPacote.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
                 }
-                nomePorPacote.put(r.loadLabel(getPackageManager()) + "\n" + pacote, pacote);
+                List<String> pacotes = new ArrayList<>(nomePorPacote.values());
+                Map<String, String> nomes = new HashMap<>();
+                for (String chave : nomePorPacote.keySet()) nomes.put(nomePorPacote.get(chave), chave.split("\n")[0]);
+                Map<String, Drawable> icones = carregarIcones(pacotes);
+                tela.post(() -> mostrarSeletorApps(pacotes, nomes, icones));
+            } catch (Exception e) {
+                tela.post(() -> aviso("Não consegui carregar a lista: " + e.getMessage()));
             }
-            List<String> pacotes = new ArrayList<>(nomePorPacote.values());
-            Map<String, String> nomes = new HashMap<>();
-            for (String chave : nomePorPacote.keySet()) nomes.put(nomePorPacote.get(chave), chave.split("\n")[0]);
-            Map<String, Drawable> icones = carregarIcones(pacotes);
-            tela.post(() -> {
-                boolean[] marcados = new boolean[pacotes.size()];
-                ListView lv = new ListView(this);
-                BaseAdapter ad = adaptadorApps(pacotes, nomes, null, icones, marcados);
-                lv.setAdapter(ad);
-                lv.setOnItemClickListener((pai, v, pos, id) -> {
-                    marcados[pos] = !marcados[pos];
-                    ad.notifyDataSetChanged();
-                });
-                new AlertDialog.Builder(this)
-                        .setTitle("Suspender quais apps?")
-                        .setView(lv)
-                        .setPositiveButton("Suspender", (d, w) -> {
-                            StringBuilder cmd = new StringBuilder();
-                            Set<String> escolhidos = new HashSet<>();
-                            for (int n = 0; n < pacotes.size(); n++) {
-                                if (marcados[n]) {
-                                    escolhidos.add(pacotes.get(n));
-                                    cmd.append("am force-stop ").append(pacotes.get(n)).append("; ")
-                                            .append("pm suspend --user 0 ").append(pacotes.get(n)).append("; ");
-                                }
-                            }
-                            if (!escolhidos.isEmpty()) {
-                                Set<String> ativos = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
-                                ativos.addAll(escolhidos);
-                                prefs.edit().putStringSet("susp_ativos", ativos).apply();
-                                rodarComRam(cmd.toString(), "Fechados e suspensos");
-                            }
-                        })
-                        .setNegativeButton("Cancelar", null)
-                        .show();
-            });
+        }).start();
+    }
+
+    private void mostrarSeletorApps(List<String> pacotes, Map<String, String> nomes, Map<String, Drawable> icones) {
+        boolean[] marcados = new boolean[pacotes.size()];
+        float dp = getResources().getDisplayMetrics().density;
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        ListView lv = new ListView(this);
+        BaseAdapter ad = adaptadorApps(pacotes, nomes, null, icones, marcados);
+        lv.setAdapter(ad);
+        lv.setOnItemClickListener((pai, v, pos, id) -> {
+            marcados[pos] = !marcados[pos];
+            ad.notifyDataSetChanged();
         });
+        col.addView(lv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (dp * 340)));
+
+        AlertDialog[] dlg = new AlertDialog[1];
+        int cor = 0xFF2D2D3D;
+        int margem = (int) (dp * 4);
+        col.addView(botaoSeletor("Forçar parada", DESTAQUE, () -> {
+            dlg[0].dismiss();
+            forcarParada(marcadosDe(pacotes, marcados));
+        }), margemPadrao(margem));
+        col.addView(botaoSeletor("Suspender", cor, () -> {
+            dlg[0].dismiss();
+            suspenderApps(marcadosDe(pacotes, marcados));
+        }), margemPadrao(margem));
+        col.addView(botaoSeletor("Restringir bateria", cor, () -> {
+            dlg[0].dismiss();
+            escolherModoBateria(marcadosDe(pacotes, marcados));
+        }), margemPadrao(margem));
+        col.addView(botaoSeletor("Liberar bateria (Otimizado)", cor, () -> {
+            dlg[0].dismiss();
+            aplicarModoBateria(marcadosDe(pacotes, marcados), 1);
+        }), margemPadrao(margem));
+
+        dlg[0] = new AlertDialog.Builder(this)
+                .setTitle("Selecionar apps")
+                .setView(col)
+                .setNegativeButton("Fechar", null)
+                .create();
+        dlg[0].show();
+    }
+
+    private LinearLayout.LayoutParams margemPadrao(int m) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        p.setMargins(0, m, 0, m);
+        return p;
+    }
+
+    private android.widget.Button botaoSeletor(String texto, int cor, Runnable acao) {
+        android.widget.Button b = new android.widget.Button(this);
+        b.setText(texto);
+        b.setAllCaps(false);
+        b.setTextColor(0xFFFFFFFF);
+        b.setBackgroundColor(cor);
+        b.setOnClickListener(v -> acao.run());
+        return b;
+    }
+
+    private Set<String> marcadosDe(List<String> pacotes, boolean[] marcados) {
+        Set<String> s = new HashSet<>();
+        for (int n = 0; n < pacotes.size(); n++) {
+            if (marcados[n]) s.add(pacotes.get(n));
+        }
+        return s;
+    }
+
+    private void forcarParada(Set<String> pacs) {
+        if (pacs.isEmpty()) {
+            aviso("Marque pelo menos um app.");
+            return;
+        }
+        StringBuilder cmd = new StringBuilder();
+        for (String p : pacs) cmd.append("(am force-stop ").append(p).append(") ; ");
+        rodarComRam(cmd.toString(), "Forçados a parar");
+    }
+
+    private void suspenderApps(Set<String> pacs) {
+        if (pacs.isEmpty()) {
+            aviso("Marque pelo menos um app.");
+            return;
+        }
+        StringBuilder cmd = new StringBuilder();
+        for (String p : pacs) {
+            cmd.append("(am force-stop ").append(p).append("; pm suspend --user 0 ").append(p).append(") ; ");
+        }
+        Set<String> ativos = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
+        ativos.addAll(pacs);
+        prefs.edit().putStringSet("susp_ativos", ativos).apply();
+        rodarComRam(cmd.toString(), "Fechados e suspensos");
+    }
+
+    private void escolherModoBateria(Set<String> pacs) {
+        if (pacs.isEmpty()) {
+            aviso("Marque pelo menos um app.");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Modo de bateria")
+                .setItems(new String[]{"Não restrito", "Otimizado", "Restrito"},
+                        (d, w) -> aplicarModoBateria(pacs, w))
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    // modo 0 = Não restrito, 1 = Otimizado (padrão), 2 = Restrito
+    private void aplicarModoBateria(Set<String> pacs, int modo) {
+        if (pacs.isEmpty()) {
+            aviso("Marque pelo menos um app.");
+            return;
+        }
+        StringBuilder cmd = new StringBuilder();
+        Set<String> bat = new HashSet<>(prefs.getStringSet("bat_ativos", new HashSet<>()));
+        Set<String> rest = new HashSet<>(prefs.getStringSet("rest_bat", new HashSet<>()));
+        SharedPreferences.Editor e = prefs.edit();
+        for (String p : pacs) {
+            if (modo == 0) {
+                cmd.append("(").append(comandoBateria(p, true)).append(") ; ");
+                bat.add(p);
+                rest.remove(p);
+                e.putBoolean("rest_" + p, false);
+            } else if (modo == 1) {
+                cmd.append("(").append(comandoRestricao(p, false)).append(") ; ");
+                cmd.append("(").append(comandoBateria(p, false)).append(") ; ");
+                bat.remove(p);
+                rest.remove(p);
+                e.putBoolean("rest_" + p, false);
+            } else {
+                cmd.append("(").append(comandoRestricao(p, true)).append(") ; ");
+                rest.add(p);
+                e.putBoolean("rest_" + p, true);
+            }
+            e.putInt("bat_modo_" + p, modo);
+        }
+        e.putStringSet("bat_ativos", bat);
+        e.putStringSet("rest_bat", rest);
+        e.apply();
+        rodarComRam(cmd.toString(), "Bateria ajustada");
     }
 
     // Lê o uso de processador e RAM de cada app (dumpsys, sem precisar de root)
