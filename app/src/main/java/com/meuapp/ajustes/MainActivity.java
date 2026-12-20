@@ -46,6 +46,19 @@ public class MainActivity extends Activity {
     private LinearLayout processosLista;
     private final List<String> procPacotes = new ArrayList<>();
     private boolean[] procMarcados = new boolean[0];
+    // Apps marcados na varredura. Guardados por pacote, para continuarem marcados quando a lista atualiza sozinha.
+    private final Set<String> procSelecionados = new HashSet<>();
+    private final Handler varredura = new Handler(Looper.getMainLooper());
+    private boolean telaVisivel = false;
+    private boolean varreduraAuto = true;
+    // Histórico do monitor (últimos 60 pontos, uma leitura a cada 2 s)
+    private final ArrayDeque<Float> hCpu = new ArrayDeque<>();
+    private final ArrayDeque<Float> hTemp = new ArrayDeque<>();
+    private final ArrayDeque<Float> hFreq = new ArrayDeque<>();
+    private long cpuTotalAnt = -1, cpuOciosoAnt = -1;
+    private float picoCpu, picoTemp, picoFreq;
+    private TextView monitorTexto;
+    private GraficoView grafico;
     private static final String[] BOOSTERS = {
             "com.samsung.android.game.gamehome", "com.samsung.android.game.gametools",
             "com.samsung.android.game.gos", "com.miui.gamebooster",
@@ -508,15 +521,19 @@ public class MainActivity extends Activity {
 
 
         // Varredura: mostra os apps que mais usam processador e RAM agora
+        montarMonitor(pagina[3]);
         cartao(pagina[3], "Varredura de apps (CPU e RAM)");
         TextView pInfo = texto("Mostra os apps que mais usam processador e RAM agora. Forçar parada fecha o app na hora; suspender impede o app de rodar até você reativar.", 12);
         pInfo.setTextColor(0xFF8A8A99);
-        botao("Varrer agora", this::atualizarProcessos);
+        interruptorAtualizar();
+        botao("Varrer agora", () -> atualizarProcessos(false));
         processosLista = new LinearLayout(this);
         processosLista.setOrientation(LinearLayout.VERTICAL);
         raiz.addView(processosLista);
         botao("Forçar parada dos selecionados", () -> acaoProcessos(false));
         botao("Suspender selecionados", () -> acaoProcessos(true));
+        botao("Restringir bateria dos selecionados", () -> restringirBateria(true));
+        botao("Liberar bateria dos selecionados", () -> restringirBateria(false));
         TextView pInfo2 = texto("Suspender volta ao normal sozinho quando você fecha o Edusensi.", 12);
         pInfo2.setTextColor(0xFF8A8A99);
 
@@ -555,6 +572,16 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         atualizarStatus();
+        telaVisivel = true;
+        reiniciarAtualizacoes();
+    }
+
+    @Override
+    protected void onPause() {
+        telaVisivel = false;
+        varredura.removeCallbacks(amostrar);
+        varredura.removeCallbacks(atualizarSozinho);
+        super.onPause();
     }
 
     // O manifesto avisa o app do giro sem recriar a tela; aqui a gente recria só quando a
@@ -1411,8 +1438,25 @@ public class MainActivity extends Activity {
     }
 
     // Apps do sistema que pesam bastante e valem suspender, mesmo marcados como "sistema"
+    // Apps do sistema que podem ser suspensos sem quebrar o celular. Não entram aqui: Serviços do Google
+    // (localização e notificações), telefone, SMS padrão, teclado e launcher, porque suspender trava o aparelho.
     private static final Set<String> SISTEMA_PERMITIDO = new HashSet<>(Arrays.asList(
-            "com.android.vending", "com.android.chrome", "com.google.android.youtube"));
+            "com.android.vending", "com.android.chrome", "com.google.android.youtube",
+            // Google
+            "com.google.android.gm",                       // Gmail (e-mail)
+            "com.google.android.apps.messaging",           // Google Mensagens
+            "com.google.android.apps.maps",                // Google Maps (localização no mapa)
+            "com.google.android.apps.photos",              // Google Fotos
+            "com.google.android.GoogleCamera",             // Câmera do Google
+            "com.google.android.googlequicksearchbox",     // App do Google
+            "com.google.android.apps.docs",                // Google Drive
+            "com.google.android.apps.youtube.music",       // YouTube Music
+            // Samsung
+            "com.samsung.android.messaging",               // Mensagens Samsung
+            "com.samsung.android.email.provider",          // E-mail Samsung
+            "com.sec.android.app.camera",                  // Câmera Samsung
+            "com.sec.android.gallery3d",                   // Galeria Samsung
+            "com.samsung.android.app.spage"));             // Samsung Free / Destaques
 
     private void escolherSuspensos() {
         aviso("Carregando apps...");
@@ -1473,11 +1517,15 @@ public class MainActivity extends Activity {
 
     // Lê o uso de processador e RAM de cada app (dumpsys, sem precisar de root)
     private void atualizarProcessos() {
+        atualizarProcessos(false);
+    }
+
+    private void atualizarProcessos(boolean silencioso) {
         if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
+            if (!silencioso) aviso("Ative o Shizuku primeiro");
             return;
         }
-        aviso("Lendo uso do processador e RAM...");
+        if (!silencioso) aviso("Lendo uso do processador e RAM...");
         fila.execute(() -> {
             String cpuTxt = executar("dumpsys cpuinfo");
             String memTxt = executar("dumpsys meminfo");
@@ -1541,6 +1589,7 @@ public class MainActivity extends Activity {
         procPacotes.clear();
         procPacotes.addAll(pacotes);
         procMarcados = new boolean[pacotes.size()];
+        for (int i = 0; i < pacotes.size(); i++) procMarcados[i] = procSelecionados.contains(pacotes.get(i));
         processosLista.removeAllViews();
         if (pacotes.isEmpty()) {
             TextView vazio = new TextView(this);
@@ -1599,10 +1648,245 @@ public class MainActivity extends Activity {
             linhaApp.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
             CheckBox cx = new CheckBox(this);
             cx.setButtonTintList(ColorStateList.valueOf(Color.WHITE));
-            cx.setOnCheckedChangeListener((btn, marcado) -> procMarcados[pos] = marcado);
+            cx.setChecked(procMarcados[pos]);
+            cx.setOnCheckedChangeListener((btn, marcado) -> {
+                procMarcados[pos] = marcado;
+                if (marcado) procSelecionados.add(pac);
+                else procSelecionados.remove(pac);
+            });
             linhaApp.addView(cx);
             processosLista.addView(linhaApp);
         }
+    }
+
+    // ---------- Monitor em tempo real, contador na tela e varredura automática ----------
+
+    private static final int MAX_PONTOS = 60;
+    // Uma linha por dado: T = temperatura mais alta de CPU/GPU (m°C), F = frequência mais alta (kHz),
+    // S = linha "cpu" do /proc/stat (para calcular o uso), H = taxa de atualização da tela.
+    private static final String CMD_MONITOR =
+            "T=$(for z in /sys/class/thermal/thermal_zone*; do if cat $z/type 2>/dev/null | grep -qiE 'cpu|gpu|tsens'; "
+            + "then cat $z/temp 2>/dev/null; fi; done | sort -n | tail -1); echo \"T=$T\"; "
+            + "F=$(cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq 2>/dev/null | sort -n | tail -1); echo \"F=$F\"; "
+            + "S=$(head -1 /proc/stat); echo \"S=$S\"; "
+            + "H=$(dumpsys display 2>/dev/null | grep -o 'refreshRate=[0-9.]*' | head -1); echo \"H=$H\"";
+
+    private final Runnable amostrar = new Runnable() {
+        @Override
+        public void run() {
+            if (!telaVisivel) return;
+            if (pronto()) {
+                fila.execute(() -> {
+                    String saida = executar(CMD_MONITOR);
+                    tela.post(() -> aplicarAmostra(saida));
+                });
+            }
+            varredura.postDelayed(this, 2000);
+        }
+    };
+
+    private final Runnable atualizarSozinho = new Runnable() {
+        @Override
+        public void run() {
+            if (!telaVisivel || !varreduraAuto) return;
+            atualizarProcessos(true);
+            varredura.postDelayed(this, 4000);
+        }
+    };
+
+    private void reiniciarAtualizacoes() {
+        varredura.removeCallbacks(amostrar);
+        varredura.removeCallbacks(atualizarSozinho);
+        if (!telaVisivel) return;
+        varredura.post(amostrar);
+        if (varreduraAuto) varredura.post(atualizarSozinho);
+    }
+
+    private void montarMonitor(LinearLayout pai) {
+        cartao(pai, "Monitor em tempo real");
+        monitorTexto = texto("Lendo o celular...", 12);
+        monitorTexto.setGravity(Gravity.START);
+        grafico = new GraficoView(this, hCpu, hTemp, hFreq);
+        int alto = (int) (150 * getResources().getDisplayMetrics().density);
+        raiz.addView(grafico, new LinearLayout.LayoutParams(-1, alto));
+        TextView legenda = texto("Vermelho: uso do processador   •   Laranja: temperatura   •   Branco: frequência", 11);
+        legenda.setTextColor(0xFF8A8A99);
+
+        cartao(pai, "Contador na tela");
+        interruptorTela("Mostrar FPS na tela", "fps_on", true);
+        interruptorTela("Mostrar temperatura na tela", "temp_on", false);
+    }
+
+    private void interruptorTela(String titulo, String chave, boolean padrao) {
+        Switch s = new Switch(this);
+        s.setText(titulo);
+        s.setTextColor(Color.WHITE);
+        s.setTextSize(15);
+        s.setChecked(prefs.getBoolean(chave, padrao));
+        s.setOnCheckedChangeListener((v, ligado) -> {
+            if (ligado && !Settings.canDrawOverlays(this)) {
+                aviso("Ative 'Sobrepor a outros apps' para o Edusensi");
+                s.setChecked(false);
+                return;
+            }
+            prefs.edit().putBoolean(chave, ligado).apply();
+            FpsService.aplicar(this);
+        });
+        raiz.addView(s, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void interruptorAtualizar() {
+        Switch s = new Switch(this);
+        s.setText("Atualizar sozinho a cada 4 segundos");
+        s.setTextColor(Color.WHITE);
+        s.setTextSize(15);
+        s.setChecked(varreduraAuto);
+        s.setOnCheckedChangeListener((v, ligado) -> {
+            varreduraAuto = ligado;
+            reiniciarAtualizacoes();
+        });
+        raiz.addView(s, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void aplicarAmostra(String saida) {
+        if (monitorTexto == null) return;
+        float temp = Float.NaN, freq = Float.NaN, cpu = Float.NaN;
+        String hz = "--";
+        for (String linha : saida.split("\n")) {
+            try {
+                if (linha.startsWith("T=") && linha.length() > 2) {
+                    temp = Float.parseFloat(linha.substring(2).trim()) / 1000f;
+                } else if (linha.startsWith("F=") && linha.length() > 2) {
+                    freq = Float.parseFloat(linha.substring(2).trim()) / 1000f;
+                } else if (linha.startsWith("H=")) {
+                    String v = linha.substring(2).replace("refreshRate=", "").trim();
+                    if (!v.isEmpty()) hz = v.replaceAll("\\.0$", "") + " Hz";
+                } else if (linha.startsWith("S=cpu ")) {
+                    String[] p = linha.substring(5).trim().split("\\s+");
+                    long total = 0;
+                    for (int i = 0; i < Math.min(8, p.length); i++) total += Long.parseLong(p[i]);
+                    long ocioso = Long.parseLong(p[3]) + Long.parseLong(p[4]);
+                    if (cpuTotalAnt >= 0 && total > cpuTotalAnt) {
+                        cpu = 100f * (1f - (ocioso - cpuOciosoAnt) / (float) (total - cpuTotalAnt));
+                    }
+                    cpuTotalAnt = total;
+                    cpuOciosoAnt = ocioso;
+                }
+            } catch (NumberFormatException | ArrayIndexOutOfBoundsException ignorado) {
+            }
+        }
+        if (!Float.isNaN(cpu)) { empurrar(hCpu, cpu); picoCpu = Math.max(picoCpu, cpu); }
+        if (!Float.isNaN(temp)) { empurrar(hTemp, temp); picoTemp = Math.max(picoTemp, temp); }
+        if (!Float.isNaN(freq)) { empurrar(hFreq, freq); picoFreq = Math.max(picoFreq, freq); }
+        monitorTexto.setText(String.format(Locale.US,
+                "Processador: %s   •   Temperatura: %s   •   Frequência: %s   •   Tela: %s\n"
+                        + "Pico  CPU %s   •   Temp %s   •   Freq %s",
+                pct(cpu), grau(temp), mhz(freq), hz, pct(picoCpu), grau(picoTemp), mhz(picoFreq)));
+        grafico.invalidate();
+    }
+
+    private void empurrar(ArrayDeque<Float> d, float v) {
+        if (d.size() >= MAX_PONTOS) d.pollFirst();
+        d.addLast(v);
+    }
+
+    private static String pct(float v) {
+        return Float.isNaN(v) ? "--" : String.format(Locale.US, "%.0f%%", v);
+    }
+
+    private static String grau(float v) {
+        return Float.isNaN(v) ? "--" : String.format(Locale.US, "%.1f °C", v);
+    }
+
+    private static String mhz(float v) {
+        return Float.isNaN(v) ? "--" : String.format(Locale.US, "%.0f MHz", v);
+    }
+
+    // Gráfico desenhado no código: uso do processador (%), temperatura (°C) e frequência (MHz)
+    static class GraficoView extends View {
+        private final ArrayDeque<Float> cpu, temp, freq;
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        GraficoView(android.content.Context c, ArrayDeque<Float> cpu, ArrayDeque<Float> temp, ArrayDeque<Float> freq) {
+            super(c);
+            this.cpu = cpu;
+            this.temp = temp;
+            this.freq = freq;
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(0xFF0B0B10);
+            g.setCornerRadius(20);
+            setBackground(g);
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            int w = getWidth(), h = getHeight();
+            if (w == 0 || h == 0) return;
+            p.setColor(0x22FFFFFF);
+            p.setStrokeWidth(1f);
+            for (int g = 1; g < 4; g++) c.drawLine(0, h * g / 4f, w, h * g / 4f, p);
+            p.setStrokeWidth(4f);
+            linhas(c, cpu, 0xFFFF1A1A, 0f, 100f, w, h);
+            linhas(c, temp, 0xFFFF8A3D, 30f, 90f, w, h);
+            linhas(c, freq, 0xFFFFFFFF, 0f, 3000f, w, h);
+        }
+
+        private void linhas(android.graphics.Canvas c, ArrayDeque<Float> d, int cor, float min, float max, int w, int h) {
+            if (d.size() < 2) return;
+            p.setColor(cor);
+            Float[] v = d.toArray(new Float[0]);
+            float passo = w / (float) (MAX_PONTOS - 1);
+            float xa = 0, ya = 0;
+            for (int i = 0; i < v.length; i++) {
+                float n = Math.max(0f, Math.min(1f, (v[i] - min) / (max - min)));
+                float x = w - (v.length - 1 - i) * passo;
+                float y = h - 8 - n * (h - 16);
+                if (i > 0) c.drawLine(xa, ya, x, y, p);
+                xa = x;
+                ya = y;
+            }
+        }
+    }
+
+    // Restringe ou libera a bateria dos apps marcados na varredura
+    private void restringirBateria(boolean restringir) {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        Set<String> escolhidos = new HashSet<>();
+        for (int i = 0; i < procPacotes.size(); i++) {
+            if (procMarcados[i]) escolhidos.add(procPacotes.get(i));
+        }
+        if (escolhidos.isEmpty()) {
+            aviso("Marque pelo menos um app na lista");
+            return;
+        }
+        Set<String> restritos = new HashSet<>(prefs.getStringSet("rest_bat", new HashSet<>()));
+        StringBuilder cmd = new StringBuilder();
+        for (String pac : escolhidos) {
+            cmd.append(comandoRestricao(pac, restringir));
+            prefs.edit().putBoolean("rest_" + pac, restringir).apply();
+            if (restringir) restritos.add(pac);
+            else restritos.remove(pac);
+        }
+        prefs.edit().putStringSet("rest_bat", restritos).apply();
+        rodar(cmd.toString());
+    }
+
+    // Restrição de bateria: o app não roda em segundo plano e sai da lista de exceções do sistema.
+    // Liberar volta ao padrão do Android.
+    static String comandoRestricao(String pacote, boolean restringir) {
+        if (restringir) {
+            return "cmd appops set " + pacote + " RUN_ANY_IN_BACKGROUND ignore; cmd appops set " + pacote
+                    + " RUN_IN_BACKGROUND ignore; dumpsys deviceidle whitelist -" + pacote
+                    + "; am set-standby-bucket " + pacote + " restricted; ";
+        }
+        return "cmd appops set " + pacote + " RUN_ANY_IN_BACKGROUND default; cmd appops set " + pacote
+                + " RUN_IN_BACKGROUND default; am set-standby-bucket " + pacote + " active; ";
     }
 
     private void acaoProcessos(boolean suspender) {
@@ -1908,218 +2192,3 @@ public class MainActivity extends Activity {
         sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
         sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
         sw.setOnCheckedChangeListener((x, ligado) -> {
-            if (ligado && !Settings.canDrawOverlays(this)) {
-                x.setChecked(false);
-                aviso("Permita aparecer sobre outros apps para o contador");
-                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + getPackageName())));
-                return;
-            }
-            prefs.edit().putBoolean(chave, ligado).apply();
-            FpsService.aplicar(this);
-        });
-        l.addView(sw);
-        raiz.addView(l);
-    }
-
-    private void opcao(String titulo, String descricao, String chave, String ligar, String desligar) {
-        LinearLayout l = linha();
-        l.setGravity(Gravity.CENTER_VERTICAL);
-        l.setPadding(0, 12, 0, 12);
-        LinearLayout textos = new LinearLayout(this);
-        textos.setOrientation(LinearLayout.VERTICAL);
-        TextView t = new TextView(this);
-        t.setText(titulo);
-        t.setTextSize(15);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextColor(Color.WHITE);
-        TextView d = new TextView(this);
-        d.setText(descricao);
-        d.setTextSize(12);
-        d.setTextColor(0xFF8A8A99);
-        textos.addView(t);
-        textos.addView(d);
-        l.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch sw = new Switch(this);
-        sw.setChecked(prefs.getBoolean("opt_" + chave, false));
-        sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
-        sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
-        sw.setOnCheckedChangeListener((x, ligado) -> {
-            if (!pronto()) {
-                if (ligado) {
-                    x.setChecked(false);
-                    aviso("Ative o Shizuku primeiro");
-                }
-                return;
-            }
-            prefs.edit().putBoolean("opt_" + chave, ligado).apply();
-            rodar(ligado ? ligar : desligar);
-        });
-        l.addView(sw);
-        raiz.addView(l);
-        opcoes.add(sw);
-        ligarCmds.put(chave, ligar);
-        controles.add(sw);
-    }
-
-    // Igual opcao(), mas o comando é calculado na hora de ligar/desligar (ex: lista de jogos
-    // que pode mudar depois). Por isso guarda o comando já pronto em ligarCmds só quando liga,
-    // pra "restaurarEstadoSalvo" reaplicar o mesmo de antes ao reabrir o app.
-    private void opcaoDinamica(String titulo, String descricao, String chave,
-                               java.util.function.Supplier<String> ligarGen,
-                               java.util.function.Supplier<String> desligarGen) {
-        LinearLayout l = linha();
-        l.setGravity(Gravity.CENTER_VERTICAL);
-        l.setPadding(0, 12, 0, 12);
-        LinearLayout textos = new LinearLayout(this);
-        textos.setOrientation(LinearLayout.VERTICAL);
-        TextView t = new TextView(this);
-        t.setText(titulo);
-        t.setTextSize(15);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextColor(Color.WHITE);
-        TextView d = new TextView(this);
-        d.setText(descricao);
-        d.setTextSize(12);
-        d.setTextColor(0xFF8A8A99);
-        textos.addView(t);
-        textos.addView(d);
-        l.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch sw = new Switch(this);
-        sw.setChecked(prefs.getBoolean("opt_" + chave, false));
-        sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
-        sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
-        sw.setOnCheckedChangeListener((x, ligado) -> {
-            if (!pronto()) {
-                if (ligado) {
-                    x.setChecked(false);
-                    aviso("Ative o Shizuku primeiro");
-                }
-                return;
-            }
-            prefs.edit().putBoolean("opt_" + chave, ligado).apply();
-            if (ligado) {
-                String cmd = ligarGen.get();
-                ligarCmds.put(chave, cmd);
-                rodar(cmd);
-            } else {
-                ligarCmds.remove(chave);
-                rodar(desligarGen.get());
-            }
-        });
-        l.addView(sw);
-        raiz.addView(l);
-        opcoes.add(sw);
-        ligarGeradores.put(chave, ligarGen);
-        controles.add(sw);
-    }
-
-    // Switch que só guarda a preferência, sem mexer no celular na hora (usado no Turbo)
-    private void interruptorSimples(String titulo, String descricao, String chave) {
-        LinearLayout l = linha();
-        l.setGravity(Gravity.CENTER_VERTICAL);
-        l.setPadding(0, 12, 0, 12);
-        LinearLayout textos = new LinearLayout(this);
-        textos.setOrientation(LinearLayout.VERTICAL);
-        TextView t = new TextView(this);
-        t.setText(titulo);
-        t.setTextSize(15);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextColor(Color.WHITE);
-        TextView d = new TextView(this);
-        d.setText(descricao);
-        d.setTextSize(12);
-        d.setTextColor(0xFF8A8A99);
-        textos.addView(t);
-        textos.addView(d);
-        l.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch sw = new Switch(this);
-        sw.setChecked(prefs.getBoolean("opt_" + chave, false));
-        sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
-        sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
-        sw.setOnCheckedChangeListener((x, ligado) -> prefs.edit().putBoolean("opt_" + chave, ligado).apply());
-        l.addView(sw);
-        raiz.addView(l);
-        opcoes.add(sw);
-        controles.add(sw);
-    }
-
-    private void marcarDown() {
-        String atual = prefs.getString("down_global", "");
-        int[] vd = {100, 80, 70, 60, 50, 40, 30};
-        for (int i = 0; i < botoesDown.size(); i++) {
-            boolean marcado = vd[i] == 100 ? atual.isEmpty()
-                    : atual.equals(String.format(Locale.US, "%.2f", vd[i] / 100f));
-            pintar(botoesDown.get(i), marcado ? DESTAQUE : 0x00000000);
-        }
-    }
-
-    private void escolherDown(int pct) {
-        if (!pronto()) {
-            aviso("Ative o Shizuku primeiro");
-            return;
-        }
-        if (!temModoJogo()) return;
-        if (pct == 100) {
-            prefs.edit().remove("down_global").apply();
-            StringBuilder cmd = new StringBuilder();
-            for (String pacote : jogos()) {
-                prefs.edit().remove("down_ok_" + pacote).apply();
-                cmd.append("device_config delete game_overlay ").append(pacote)
-                        .append("; am compat reset-all ").append(pacote).append("; ");
-            }
-            if (cmd.length() > 0) rodar(cmd.toString());
-        } else {
-            prefs.edit().putString("down_global", String.format(Locale.US, "%.2f", pct / 100f)).apply();
-            aviso("Vale na próxima vez que abrir o jogo pelo app");
-        }
-        marcarDown();
-    }
-
-
-    private LinearLayout ladrilho(String rotulo, TextView valor, int cor) {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setGravity(Gravity.CENTER);
-        l.setPadding(16, 24, 16, 24);
-        pintar(l, FUNDO);
-        TextView r = new TextView(this);
-        r.setText(rotulo);
-        r.setTextSize(11);
-        r.setLetterSpacing(0.2f);
-        r.setTextColor(0xFF8A8A99);
-        r.setGravity(Gravity.CENTER);
-        valor.setText("--");
-        valor.setTextSize(44);
-        valor.setTypeface(Typeface.DEFAULT_BOLD);
-        valor.setTextColor(cor);
-        valor.setGravity(Gravity.CENTER);
-        l.addView(r);
-        l.addView(valor);
-        return l;
-    }
-
-    private LinearLayout.LayoutParams ladrilhoParams() {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
-        p.setMargins(6, 12, 6, 12);
-        return p;
-    }
-
-    private void mudarCampo(EditText e, int passo) {
-        int atual;
-        try {
-            atual = Integer.parseInt(e.getText().toString().trim());
-        } catch (NumberFormatException x) {
-            try {
-                atual = Integer.parseInt(larguraAtual.getText().toString());
-            } catch (NumberFormatException y) {
-                return;
-            }
-        }
-        e.setText(String.valueOf(Math.max(320, Math.min(900, atual + passo))));
-    }
-
-    private void aviso(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
-    }
-}
