@@ -2192,3 +2192,218 @@ public class MainActivity extends Activity {
         sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
         sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
         sw.setOnCheckedChangeListener((x, ligado) -> {
+            if (ligado && !Settings.canDrawOverlays(this)) {
+                x.setChecked(false);
+                aviso("Permita aparecer sobre outros apps para o contador");
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            prefs.edit().putBoolean(chave, ligado).apply();
+            FpsService.aplicar(this);
+        });
+        l.addView(sw);
+        raiz.addView(l);
+    }
+
+    private void opcao(String titulo, String descricao, String chave, String ligar, String desligar) {
+        LinearLayout l = linha();
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(0, 12, 0, 12);
+        LinearLayout textos = new LinearLayout(this);
+        textos.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(titulo);
+        t.setTextSize(15);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.WHITE);
+        TextView d = new TextView(this);
+        d.setText(descricao);
+        d.setTextSize(12);
+        d.setTextColor(0xFF8A8A99);
+        textos.addView(t);
+        textos.addView(d);
+        l.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs.getBoolean("opt_" + chave, false));
+        sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
+        sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
+        sw.setOnCheckedChangeListener((x, ligado) -> {
+            if (!pronto()) {
+                if (ligado) {
+                    x.setChecked(false);
+                    aviso("Ative o Shizuku primeiro");
+                }
+                return;
+            }
+            prefs.edit().putBoolean("opt_" + chave, ligado).apply();
+            rodar(ligado ? ligar : desligar);
+        });
+        l.addView(sw);
+        raiz.addView(l);
+        opcoes.add(sw);
+        ligarCmds.put(chave, ligar);
+        controles.add(sw);
+    }
+
+    // Igual opcao(), mas o comando é calculado na hora de ligar/desligar (ex: lista de jogos
+    // que pode mudar depois). Por isso guarda o comando já pronto em ligarCmds só quando liga,
+    // pra "restaurarEstadoSalvo" reaplicar o mesmo de antes ao reabrir o app.
+    private void opcaoDinamica(String titulo, String descricao, String chave,
+                               java.util.function.Supplier<String> ligarGen,
+                               java.util.function.Supplier<String> desligarGen) {
+        LinearLayout l = linha();
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(0, 12, 0, 12);
+        LinearLayout textos = new LinearLayout(this);
+        textos.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(titulo);
+        t.setTextSize(15);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.WHITE);
+        TextView d = new TextView(this);
+        d.setText(descricao);
+        d.setTextSize(12);
+        d.setTextColor(0xFF8A8A99);
+        textos.addView(t);
+        textos.addView(d);
+        l.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs.getBoolean("opt_" + chave, false));
+        sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
+        sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
+        sw.setOnCheckedChangeListener((x, ligado) -> {
+            if (!pronto()) {
+                if (ligado) {
+                    x.setChecked(false);
+                    aviso("Ative o Shizuku primeiro");
+                }
+                return;
+            }
+            prefs.edit().putBoolean("opt_" + chave, ligado).apply();
+            if (ligado) {
+                String cmd = ligarGen.get();
+                ligarCmds.put(chave, cmd);
+                rodar(cmd);
+            } else {
+                ligarCmds.remove(chave);
+                rodar(desligarGen.get());
+            }
+        });
+        l.addView(sw);
+        raiz.addView(l);
+        opcoes.add(sw);
+        ligarGeradores.put(chave, ligarGen);
+        controles.add(sw);
+    }
+
+    // Switch que só guarda a preferência, sem mexer no celular na hora (usado no Turbo)
+    private void interruptorSimples(String titulo, String descricao, String chave) {
+        LinearLayout l = linha();
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(0, 12, 0, 12);
+        LinearLayout textos = new LinearLayout(this);
+        textos.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(titulo);
+        t.setTextSize(15);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.WHITE);
+        TextView d = new TextView(this);
+        d.setText(descricao);
+        d.setTextSize(12);
+        d.setTextColor(0xFF8A8A99);
+        textos.addView(t);
+        textos.addView(d);
+        l.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs.getBoolean("opt_" + chave, false));
+        sw.setThumbTintList(ColorStateList.valueOf(DESTAQUE));
+        sw.setTrackTintList(ColorStateList.valueOf(0xFF8A4A4A));
+        sw.setOnCheckedChangeListener((x, ligado) -> prefs.edit().putBoolean("opt_" + chave, ligado).apply());
+        l.addView(sw);
+        raiz.addView(l);
+        opcoes.add(sw);
+        controles.add(sw);
+    }
+
+    private void marcarDown() {
+        String atual = prefs.getString("down_global", "");
+        int[] vd = {100, 80, 70, 60, 50, 40, 30};
+        for (int i = 0; i < botoesDown.size(); i++) {
+            boolean marcado = vd[i] == 100 ? atual.isEmpty()
+                    : atual.equals(String.format(Locale.US, "%.2f", vd[i] / 100f));
+            pintar(botoesDown.get(i), marcado ? DESTAQUE : 0x00000000);
+        }
+    }
+
+    private void escolherDown(int pct) {
+        if (!pronto()) {
+            aviso("Ative o Shizuku primeiro");
+            return;
+        }
+        if (!temModoJogo()) return;
+        if (pct == 100) {
+            prefs.edit().remove("down_global").apply();
+            StringBuilder cmd = new StringBuilder();
+            for (String pacote : jogos()) {
+                prefs.edit().remove("down_ok_" + pacote).apply();
+                cmd.append("device_config delete game_overlay ").append(pacote)
+                        .append("; am compat reset-all ").append(pacote).append("; ");
+            }
+            if (cmd.length() > 0) rodar(cmd.toString());
+        } else {
+            prefs.edit().putString("down_global", String.format(Locale.US, "%.2f", pct / 100f)).apply();
+            aviso("Vale na próxima vez que abrir o jogo pelo app");
+        }
+        marcarDown();
+    }
+
+
+    private LinearLayout ladrilho(String rotulo, TextView valor, int cor) {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setGravity(Gravity.CENTER);
+        l.setPadding(16, 24, 16, 24);
+        pintar(l, FUNDO);
+        TextView r = new TextView(this);
+        r.setText(rotulo);
+        r.setTextSize(11);
+        r.setLetterSpacing(0.2f);
+        r.setTextColor(0xFF8A8A99);
+        r.setGravity(Gravity.CENTER);
+        valor.setText("--");
+        valor.setTextSize(44);
+        valor.setTypeface(Typeface.DEFAULT_BOLD);
+        valor.setTextColor(cor);
+        valor.setGravity(Gravity.CENTER);
+        l.addView(r);
+        l.addView(valor);
+        return l;
+    }
+
+    private LinearLayout.LayoutParams ladrilhoParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+        p.setMargins(6, 12, 6, 12);
+        return p;
+    }
+
+    private void mudarCampo(EditText e, int passo) {
+        int atual;
+        try {
+            atual = Integer.parseInt(e.getText().toString().trim());
+        } catch (NumberFormatException x) {
+            try {
+                atual = Integer.parseInt(larguraAtual.getText().toString());
+            } catch (NumberFormatException y) {
+                return;
+            }
+        }
+        e.setText(String.valueOf(Math.max(320, Math.min(900, atual + passo))));
+    }
+
+    private void aviso(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+    }
+}
