@@ -18,7 +18,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:screenOrientation="portrait"
+            android:screenOrientation="sensorLandscape"
             android:configChanges="density|screenSize|smallestScreenSize|screenLayout|orientation|fontScale|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -33,27 +33,6 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="contador de fps sobre os jogos" />
         </service>
-        <service
-            android:name=".MapeadorService"
-            android:exported="false"
-            android:label="Mouse Pro do Edusensi"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/acessibilidade_mapeador" />
-        </service>
-        <activity
-            android:name=".MapeadorActivity"
-            android:exported="false" />
-        <activity
-            android:name=".DiagnosticoMouseActivity"
-            android:exported="false" />
-        <activity
-            android:name=".ImportarSetaActivity"
-            android:exported="false" />
         <service
             android:name=".LimpezaService"
             android:exported="false"
