@@ -124,12 +124,6 @@ public class LimpezaService extends Service {
             e.putBoolean("bat_" + pacote, false);
         }
         e.remove("bat_ativos");
-        Set<String> restritos = new HashSet<>(p.getStringSet("rest_bat", new HashSet<>()));
-        for (String pacote : restritos) {
-            c.append(MainActivity.comandoRestricao(pacote, false));
-            e.putBoolean("rest_" + pacote, false);
-        }
-        e.remove("rest_bat");
         Set<String> suspensos = new HashSet<>(p.getStringSet("susp_ativos", new HashSet<>()));
         for (String pacote : suspensos) {
             c.append("pm unsuspend --user 0 ").append(pacote).append("; ");
