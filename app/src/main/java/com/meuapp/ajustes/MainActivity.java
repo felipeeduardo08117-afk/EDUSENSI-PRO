@@ -61,7 +61,12 @@ public class MainActivity extends Activity {
     private static final ExecutorService fila = Executors.newSingleThreadExecutor();
     // Apps que nunca são fechados, suspensos ou reativados por aqui
     private static final String[] PROTEGIDOS = {
-            "com.meuapp.ajustes", "me.piebridge.brevent", "moe.shizuku.privileged.api"};
+            "com.meuapp.ajustes", "me.piebridge.brevent", "moe.shizuku.privileged.api",
+            // Sistema essencial: suspender estes trava o celular ou tira notificações
+            "com.android.systemui", "com.android.settings", "com.android.phone",
+            "com.android.server.telecom", "com.sec.android.app.launcher",
+            "com.samsung.android.incallui", "com.google.android.gms", "com.android.inputmethod.latin",
+            "com.sec.android.inputmethod", "com.samsung.android.honeyboard"};
 
     interface OnInt { void mudou(int v); }
     interface OnBool { void mudou(boolean v); }
@@ -77,9 +82,8 @@ public class MainActivity extends Activity {
     private String abaAtual = "tela";
     private int segundosDpi;
     private int resPx;
-    private String filtroApps = "uso";
-    private final Map<String, Button> botoesFiltro = new HashMap<>();
     private final Map<String, String> nomesApps = new HashMap<>();
+    private final Map<String, Drawable> icones = new HashMap<>();
 
     // Atualiza a lista de apps rodando a cada 3 segundos, enquanto a aba Limpeza está aberta
     private final Runnable atualizaAuto = new Runnable() {
@@ -263,10 +267,6 @@ public class MainActivity extends Activity {
     }
 
     private void selecionarAba(String chave) {
-        if (!pronto()) {
-            if (veu != null) veu.setVisibility(View.VISIBLE);
-            return;
-        }
         abaAtual = chave;
         for (Map.Entry<String, View> e : paginas.entrySet()) {
             e.getValue().setVisibility(e.getKey().equals(chave) ? View.VISIBLE : View.GONE);
@@ -277,8 +277,10 @@ public class MainActivity extends Activity {
             textosMenu.get(k).setTextColor(on ? Color.WHITE : SUB);
             iconesMenu.get(k).setColorFilter(on ? Color.WHITE : SUB);
         }
-        if (veu != null) veu.setVisibility(View.GONE);
-        if ("limpeza".equals(chave)) atualizarApps(false);
+        // O véu cobre as abas enquanto o Shizuku não estiver conectado
+        boolean ok = pronto();
+        if (veu != null) veu.setVisibility(ok ? View.GONE : View.VISIBLE);
+        if (ok && "limpeza".equals(chave)) atualizarApps(false);
     }
 
     private LinearLayout novaPagina(String chave, String titulo, String subtitulo) {
@@ -656,47 +658,40 @@ public class MainActivity extends Activity {
         ramTexto = texto("Lendo a memória...", 16, true, TEXTO);
         cartoes.get("limpeza").add(cartao("Memória RAM",
                 ramTexto,
-                linhaBotoes(
-                        botao("Atualizar", 0x33FFFFFF, this::atualizarRam),
-                        botao("Limpar RAM", ROXO_ESCURO, () ->
-                                rodar("am kill-all; pm trim-caches 999G", s -> {
-                                    mostrarSaida(s);
-                                    atualizarRam();
-                                })))));
+                sub("Fecha os apps que estão na memória e libera espaço para o jogo."),
+                linhaBotoes(botao("Limpar RAM", ROXO_ESCURO, () ->
+                        rodar("am kill-all", s -> {
+                            mostrarSaida(s);
+                            atualizarRam();
+                        })))));
+
+        cartoes.get("limpeza").add(cartao("Limpar cache",
+                sub("Apaga arquivos temporários dos apps. Não apaga login nem dados."),
+                linhaBotoes(botao("Limpar cache", ROXO_ESCURO, () ->
+                        rodar("pm trim-caches 999G", this::mostrarSaida)))));
+
+        cartoes.get("limpeza").add(cartao("Forçar parada",
+                sub("Fecha todos os apps de terceiros que estão abertos. O Edusensi e o Shizuku continuam abertos."),
+                linhaBotoes(botao("Forçar parada de todos", ROXO_ESCURO, this::forcarTodos))));
 
         LinearLayout listaCard = new LinearLayout(this);
         listaCard.setOrientation(LinearLayout.VERTICAL);
         listaApps = listaCard;
 
-        Button fBotaoUso = botao("Rodando agora", 0x33FFFFFF, () -> trocarFiltro("uso"));
-        Button fBotaoTodos = botao("Todos", 0x33FFFFFF, () -> trocarFiltro("todos"));
-        Button fBotaoSusp = botao("Suspensos", 0x33FFFFFF, () -> trocarFiltro("susp"));
-        botoesFiltro.clear();
-        botoesFiltro.put("uso", fBotaoUso);
-        botoesFiltro.put("todos", fBotaoTodos);
-        botoesFiltro.put("susp", fBotaoSusp);
-
         escolhaTexto = texto("", 13, true, ROXO_CLARO);
         escolhaTexto.setPadding(0, dp(4), 0, dp(6));
 
-        cartoes.get("limpeza").add(cartao("Apps",
-                sub("1. Toque nos apps para escolher (eles ficam com ✓).\n2. Depois toque em Fechar, Suspender ou Reativar."),
-                linhaBotoes(fBotaoUso, fBotaoTodos, fBotaoSusp),
+        cartoes.get("limpeza").add(cartao("Escolher apps",
+                sub("Toque no app para marcar. Depois use os botões abaixo."),
                 escolhaTexto,
                 listaCard,
                 linhaBotoes(
-                        botao("Marcar todos", 0x33FFFFFF, this::selecionarTodos),
+                        botao("Selecionar todos", 0x33FFFFFF, this::selecionarTodos),
                         botao("Limpar escolha", 0x33FFFFFF, this::limparEscolha)),
-                linhaBotoes(
-                        botao("Fechar", ROXO_ESCURO, this::fecharSelecionados),
-                        botao("Suspender", ROXO_ESCURO, this::suspenderSelecionados)),
+                linhaBotoes(botao("OK, suspender", ROXO_ESCURO, this::suspenderSelecionados)),
                 linhaBotoes(
                         botao("Reativar", 0x33FFFFFF, this::reativarSelecionados),
-                        botao("Atualizar", 0x33FFFFFF, () -> atualizarApps(true)))));
-
-        cartoes.get("limpeza").add(cartao("Forçar parada",
-                sub("Fecha todos os apps de terceiros que estão em uso. O Edusensi e o Shizuku continuam abertos."),
-                linhaBotoes(botao("Forçar parada de todos os apps", ROXO_ESCURO, this::forcarTodos))));
+                        botao("Atualizar lista", 0x33FFFFFF, () -> atualizarApps(true)))));
 
         terminal = texto("O resultado aparece aqui.", 12, false, SUB);
         terminal.setTypeface(Typeface.MONOSPACE);
@@ -709,18 +704,6 @@ public class MainActivity extends Activity {
         atualizarRam();
     }
 
-    private void trocarFiltro(String chave) {
-        filtroApps = chave;
-        renderApps();
-    }
-
-    // Destaca o filtro escolhido em roxo
-    private void pintarFiltros() {
-        for (Map.Entry<String, Button> e : botoesFiltro.entrySet()) {
-            boolean on = e.getKey().equals(filtroApps);
-            e.getValue().setBackground(on ? fundoBotao(ROXO_ESCURO) : fundoArred(0x33FFFFFF, 16, 0x33FFFFFF));
-        }
-    }
 
     private void atualizarRam() {
         fila.execute(() -> {
@@ -756,7 +739,7 @@ public class MainActivity extends Activity {
             List<String> pk = null;
             if (lerInstalados) {
                 pk = new ArrayList<>();
-                for (String l : executar("pm list packages -3").split("\n")) {
+                for (String l : executar("pm list packages").split("\n")) {
                     if (l.startsWith("package:")) pk.add(l.substring(8).trim());
                 }
             }
@@ -764,23 +747,42 @@ public class MainActivity extends Activity {
             for (String l : executar("ps -A -o NAME").split("\n")) rodando.add(l.trim());
             final List<String> instalados = pk;
             ui.post(() -> {
+                boolean mudou = instalados != null;
                 if (instalados != null) {
                     todosPacotes.clear();
                     todosPacotes.addAll(instalados);
+                    Collections.sort(todosPacotes,
+                            (a, b) -> nomeDoApp(a).compareToIgnoreCase(nomeDoApp(b)));
                 }
-                emUso.clear();
+                Set<String> novo = new HashSet<>();
                 for (String p : todosPacotes) {
                     for (String r : rodando) {
                         if (r.equals(p) || r.startsWith(p + ":")) {
-                            emUso.add(p);
+                            novo.add(p);
                             break;
                         }
                     }
                 }
-                renderApps();
+                if (!novo.equals(emUso)) mudou = true;
+                emUso.clear();
+                emUso.addAll(novo);
+                if (mudou) renderApps();
                 if (manual) aviso("Lista atualizada: " + todosPacotes.size() + " apps");
             });
         });
+    }
+
+    // Ícone do próprio app, guardado em cache para não ler de novo a cada atualização
+    private Drawable iconeDoApp(String pacote) {
+        if (icones.containsKey(pacote)) return icones.get(pacote);
+        Drawable d = null;
+        try {
+            d = getPackageManager().getApplicationIcon(pacote);
+        } catch (Exception e) {
+            d = null;
+        }
+        icones.put(pacote, d);
+        return d;
     }
 
     // Nome bonito do app (ex.: "WhatsApp") em vez do nome técnico
@@ -799,23 +801,15 @@ public class MainActivity extends Activity {
     }
 
     private List<String> pacotesVisiveis() {
-        Set<String> suspensos = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
         List<String> r = new ArrayList<>();
         for (String p : todosPacotes) {
-            if (ehProtegido(p)) continue;
-            boolean susp = suspensos.contains(p);
-            boolean ok;
-            if (filtroApps.equals("todos")) ok = true;
-            else if (filtroApps.equals("uso")) ok = emUso.contains(p) && !susp;
-            else ok = susp;
-            if (ok) r.add(p);
+            if (!ehProtegido(p)) r.add(p);
         }
         return r;
     }
 
     // Cada app é uma linha que se marca com um toque: roxo + ✓ quando escolhido
     private void renderApps() {
-        pintarFiltros();
         if (listaApps == null) return;
         listaApps.removeAllViews();
         Set<String> suspensos = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
@@ -841,15 +835,27 @@ public class MainActivity extends Activity {
                 renderApps();
             });
 
+            // A caixa e o ícone só mostram; quem recebe o toque é a linha inteira
+            CheckBox caixa = new CheckBox(this);
+            caixa.setChecked(marcado);
+            caixa.setClickable(false);
+            caixa.setFocusable(false);
+            caixa.setButtonTintList(ColorStateList.valueOf(ROXO));
+            linhaApp.addView(caixa, new LinearLayout.LayoutParams(-2, -2));
+
+            ImageView icone = new ImageView(this);
+            Drawable d = iconeDoApp(pkg);
+            if (d != null) icone.setImageDrawable(d);
+            LinearLayout.LayoutParams lpIcone = new LinearLayout.LayoutParams(dp(36), dp(36));
+            lpIcone.setMargins(dp(4), 0, dp(12), 0);
+            linhaApp.addView(icone, lpIcone);
+
             LinearLayout textos = new LinearLayout(this);
             textos.setOrientation(LinearLayout.VERTICAL);
             textos.addView(texto(nomeDoApp(pkg), 15, true, TEXTO));
             textos.addView(texto(situacao, 12, true, corSituacao));
             linhaApp.addView(textos, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            TextView marca = texto(marcado ? "✓" : "○", 20, true, marcado ? LILAS : SUB);
-            marca.setGravity(Gravity.CENTER);
-            linhaApp.addView(marca, new LinearLayout.LayoutParams(dp(28), -2));
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.setMargins(0, 0, 0, dp(8));
@@ -875,22 +881,6 @@ public class MainActivity extends Activity {
     private void limparEscolha() {
         selecionados.clear();
         renderApps();
-    }
-
-    private void fecharSelecionados() {
-        List<String> alvo = new ArrayList<>();
-        for (String p : selecionados) {
-            if (emUso.contains(p) && !ehProtegido(p)) alvo.add(p);
-        }
-        if (alvo.isEmpty()) {
-            aviso("Selecione apps em uso");
-            return;
-        }
-        rodar(comandos("am force-stop", alvo), s -> {
-            selecionados.removeAll(alvo);
-            mostrarSaida(s);
-            atualizarApps(false);
-        });
     }
 
     private void suspenderSelecionados() {
