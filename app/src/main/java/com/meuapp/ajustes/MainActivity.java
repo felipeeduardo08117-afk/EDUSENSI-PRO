@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     static final int LILAS = 0xFFFECACA;
     static final int TEXTO = 0xFFF5F3FF;
     static final int SUB = 0xFFA99CC4;
-    static final int CARTAO = 0xE6201010;
+    static final int CARTAO = 0xE6121212;
     static final int VERDE = 0xFF4ADE80;
     static final int AMBAR = 0xFFFBBF24;
 
@@ -159,7 +159,6 @@ public class MainActivity extends Activity {
         if (fundo != null) fundo.removeCallbacks(fundo.passo);
         ui.removeCallbacks(tickDpi);
         ui.removeCallbacks(atualizaAuto);
-        restaurarHz();
         super.onDestroy();
     }
 
@@ -185,7 +184,7 @@ public class MainActivity extends Activity {
         opcoesDesempenho.clear();
 
         raiz = new FrameLayout(this);
-        raiz.setBackgroundColor(0xFF120606);
+        raiz.setBackgroundColor(0xFF000000);
         fundo = new FundoView(this);
         raiz.addView(fundo, new FrameLayout.LayoutParams(-1, -1));
 
@@ -214,7 +213,7 @@ public class MainActivity extends Activity {
         m.setOrientation(LinearLayout.VERTICAL);
         m.setGravity(Gravity.CENTER_HORIZONTAL);
         m.setPadding(dp(6), dp(16), dp(6), dp(16));
-        m.setBackgroundColor(0xE0140707);
+        m.setBackgroundColor(0xE0000000);
 
         TextView logo = texto("E", 22, true, Color.WHITE);
         logo.setGravity(Gravity.CENTER);
@@ -357,13 +356,13 @@ public class MainActivity extends Activity {
 
     private View montarVeu() {
         FrameLayout f = new FrameLayout(this);
-        f.setBackgroundColor(0xCC120606);
+        f.setBackgroundColor(0xCC000000);
         f.setClickable(true);
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setGravity(Gravity.CENTER_HORIZONTAL);
         c.setPadding(dp(22), dp(24), dp(22), dp(22));
-        c.setBackground(fundoArred(0xF23A1515, 26, 0x55EF4444));
+        c.setBackground(fundoArred(0xF2141414, 26, 0x55EF4444));
         c.addView(texto("Conecte o Shizuku", 18, true, TEXTO));
         TextView t = texto("O Edusensi precisa do Shizuku conectado para abrir as abas.", 13, false, SUB);
         t.setGravity(Gravity.CENTER);
@@ -631,33 +630,12 @@ public class MainActivity extends Activity {
             return;
         }
         fila.execute(() -> {
-            if (!prefs.contains("hz_antes_pico")) {
-                String p = executar("settings get system peak_refresh_rate").trim();
-                String m = executar("settings get system min_refresh_rate").trim();
-                prefs.edit().putString("hz_antes_pico", p).putString("hz_antes_min", m).apply();
-            }
             executar("settings put system peak_refresh_rate " + pico
                     + "; settings put system min_refresh_rate " + minimo);
             ui.post(() -> aviso("Taxa: " + nome));
         });
     }
 
-    // Ao fechar o app, devolve a taxa original do celular (adaptável, 60, etc.)
-    private void restaurarHz() {
-        if (!prefs.contains("hz_antes_pico")) return;
-        String p = prefs.getString("hz_antes_pico", "null");
-        String m = prefs.getString("hz_antes_min", "null");
-        prefs.edit().remove("hz_antes_pico").remove("hz_antes_min").apply();
-        String cmd = comandoHz("peak_refresh_rate", p) + "; " + comandoHz("min_refresh_rate", m);
-        fila.execute(() -> executar(cmd));
-    }
-
-    private String comandoHz(String chave, String valor) {
-        if (valor == null || valor.isEmpty() || valor.equals("null")) {
-            return "settings delete system " + chave;
-        }
-        return "settings put system " + chave + " " + valor;
-    }
 
     private void animacoes(boolean desligar) {
         String n = desligar ? "0" : "1";
