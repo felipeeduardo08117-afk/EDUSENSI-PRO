@@ -11,7 +11,9 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,6 +21,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -44,7 +47,7 @@ import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
 
-    static final int ROXO = 0xFFA855F7;
+    static final int ROXO = 0xFFB06CFF;
     static final int ROXO_ESCURO = 0xFF7C3AED;
     static final int ROXO_CLARO = 0xFFC084FC;
     static final int LILAS = 0xFFE9D5FF;
@@ -69,12 +72,23 @@ public class MainActivity extends Activity {
     private FrameLayout raiz, conteudo;
     private FundoView fundo;
     private View veu;
-    private TextView estado, terminal, ramTexto, contagemDpi, filtroTexto;
+    private TextView estado, terminal, ramTexto, contagemDpi, escolhaTexto;
     private LinearLayout listaApps, confirmaDpi;
     private String abaAtual = "tela";
     private int segundosDpi;
     private int resPx;
     private String filtroApps = "uso";
+    private final Map<String, Button> botoesFiltro = new HashMap<>();
+    private final Map<String, String> nomesApps = new HashMap<>();
+
+    // Atualiza a lista de apps rodando a cada 3 segundos, enquanto a aba Limpeza está aberta
+    private final Runnable atualizaAuto = new Runnable() {
+        @Override
+        public void run() {
+            if ("limpeza".equals(abaAtual)) atualizarApps(false);
+            ui.postDelayed(this, 3000);
+        }
+    };
 
     private final Map<String, LinearLayout> areas = new HashMap<>();
     private final Map<String, List<View>> cartoes = new HashMap<>();
@@ -112,6 +126,7 @@ public class MainActivity extends Activity {
         Shizuku.addBinderReceivedListenerSticky(ligou);
         Shizuku.addBinderDeadListener(caiu);
         Shizuku.addRequestPermissionResultListener(resposta);
+        ui.postDelayed(atualizaAuto, 3000);
     }
 
     @Override
@@ -121,6 +136,7 @@ public class MainActivity extends Activity {
         Shizuku.removeRequestPermissionResultListener(resposta);
         if (fundo != null) fundo.removeCallbacks(fundo.passo);
         ui.removeCallbacks(tickDpi);
+        ui.removeCallbacks(atualizaAuto);
         super.onDestroy();
     }
 
@@ -153,7 +169,7 @@ public class MainActivity extends Activity {
         LinearLayout linha = new LinearLayout(this);
         linha.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout menu = montarMenu();
-        linha.addView(menu, new LinearLayout.LayoutParams(dp(paisagem() ? 200 : 96), -1));
+        linha.addView(menu, new LinearLayout.LayoutParams(dp(paisagem() ? 200 : 108), -1));
         conteudo = new FrameLayout(this);
         linha.addView(conteudo, new LinearLayout.LayoutParams(0, -1, 1f));
         raiz.addView(linha, new FrameLayout.LayoutParams(-1, -1));
@@ -174,12 +190,12 @@ public class MainActivity extends Activity {
         LinearLayout m = new LinearLayout(this);
         m.setOrientation(LinearLayout.VERTICAL);
         m.setGravity(Gravity.CENTER_HORIZONTAL);
-        m.setPadding(dp(8), dp(16), dp(8), dp(16));
-        m.setBackgroundColor(0xCC0C0814);
+        m.setPadding(dp(6), dp(16), dp(6), dp(16));
+        m.setBackgroundColor(0xE00B0713);
 
         TextView logo = texto("E", 22, true, Color.WHITE);
         logo.setGravity(Gravity.CENTER);
-        logo.setBackground(fundoArred(ROXO_ESCURO, 15, 0));
+        logo.setBackground(fundoBotao(ROXO_ESCURO));
         LinearLayout.LayoutParams lpLogo = new LinearLayout.LayoutParams(dp(46), dp(46));
         lpLogo.gravity = Gravity.CENTER_HORIZONTAL;
         m.addView(logo, lpLogo);
@@ -198,12 +214,18 @@ public class MainActivity extends Activity {
         View espaco = new View(this);
         m.addView(espaco, new LinearLayout.LayoutParams(1, 0, 1f));
 
-        estado = texto("● Shizuku não conectado", 10, true, AMBAR);
+        estado = texto("● Shizuku\nnão conectado", 11, true, AMBAR);
         estado.setGravity(Gravity.CENTER);
-        estado.setPadding(dp(6), dp(9), dp(6), dp(9));
-        estado.setBackground(fundoArred(0x14FFFFFF, 14, 0x22FFFFFF));
-        estado.setOnClickListener(v -> pedirPermissao());
-        m.addView(estado, new LinearLayout.LayoutParams(-1, -2));
+        estado.setLineSpacing(0, 1.15f);
+        estado.setPadding(dp(8), dp(10), dp(8), dp(10));
+        estado.setBackground(fundoArred(0x22FBBF24, 16, 0x66FBBF24));
+        estado.setOnClickListener(v -> {
+            animarToque(v);
+            pedirPermissao();
+        });
+        LinearLayout.LayoutParams lpEstado = new LinearLayout.LayoutParams(-1, -2);
+        lpEstado.setMargins(0, 0, 0, 0);
+        m.addView(estado, lpEstado);
         return m;
     }
 
@@ -212,9 +234,12 @@ public class MainActivity extends Activity {
         LinearLayout b = new LinearLayout(this);
         b.setOrientation(pais ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(pais ? 14 : 4), dp(12), dp(pais ? 14 : 4), dp(12));
+        b.setPadding(dp(pais ? 14 : 2), dp(12), dp(pais ? 14 : 2), dp(12));
         b.setClickable(true);
-        b.setOnClickListener(v -> selecionarAba(chave));
+        b.setOnClickListener(v -> {
+            animarToque(v);
+            selecionarAba(chave);
+        });
 
         ImageView iv = new ImageView(this);
         iv.setImageResource(icone);
@@ -223,6 +248,7 @@ public class MainActivity extends Activity {
 
         TextView t = texto(nome, pais ? 14 : 11, true, SUB);
         t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
         tp.setMargins(pais ? dp(12) : 0, pais ? 0 : dp(4), 0, 0);
         b.addView(t, tp);
@@ -247,11 +273,12 @@ public class MainActivity extends Activity {
         }
         for (String k : botoesMenu.keySet()) {
             boolean on = k.equals(chave);
-            botoesMenu.get(k).setBackground(on ? fundoArred(0xFF8B3DF5, 16, 0) : null);
+            botoesMenu.get(k).setBackground(on ? fundoBotao(ROXO_ESCURO) : null);
             textosMenu.get(k).setTextColor(on ? Color.WHITE : SUB);
             iconesMenu.get(k).setColorFilter(on ? Color.WHITE : SUB);
         }
         if (veu != null) veu.setVisibility(View.GONE);
+        if ("limpeza".equals(chave)) atualizarApps(false);
     }
 
     private LinearLayout novaPagina(String chave, String titulo, String subtitulo) {
@@ -286,7 +313,10 @@ public class MainActivity extends Activity {
             for (int i = 0; i < n; i++) {
                 LinearLayout c = new LinearLayout(this);
                 c.setOrientation(LinearLayout.VERTICAL);
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
+                // Em pé a coluna ocupa a largura toda; deitado divide em duas colunas iguais
+                LinearLayout.LayoutParams p = pais
+                        ? new LinearLayout.LayoutParams(0, -2, 1f)
+                        : new LinearLayout.LayoutParams(-1, -2);
                 if (pais) p.setMargins(i == 0 ? 0 : dp(8), 0, i == 0 ? dp(8) : 0, 0);
                 area.addView(c, p);
                 colunas.add(c);
@@ -634,26 +664,35 @@ public class MainActivity extends Activity {
                                     atualizarRam();
                                 })))));
 
-        filtroTexto = sub("Mostrando: Em uso");
         LinearLayout listaCard = new LinearLayout(this);
         listaCard.setOrientation(LinearLayout.VERTICAL);
         listaApps = listaCard;
-        cartoes.get("limpeza").add(cartao("Apps e processos",
-                sub("Fechar para o app parar agora. Suspender impede de rodar até você reativar. O Edusensi continua aberto."),
-                linhaBotoes(
-                        botao("Em uso", 0x33FFFFFF, () -> trocarFiltro("uso", "Em uso")),
-                        botao("Todos", 0x33FFFFFF, () -> trocarFiltro("todos", "Todos")),
-                        botao("Suspensos", 0x33FFFFFF, () -> trocarFiltro("susp", "Suspensos"))),
-                filtroTexto,
+
+        Button fBotaoUso = botao("Rodando agora", 0x33FFFFFF, () -> trocarFiltro("uso"));
+        Button fBotaoTodos = botao("Todos", 0x33FFFFFF, () -> trocarFiltro("todos"));
+        Button fBotaoSusp = botao("Suspensos", 0x33FFFFFF, () -> trocarFiltro("susp"));
+        botoesFiltro.clear();
+        botoesFiltro.put("uso", fBotaoUso);
+        botoesFiltro.put("todos", fBotaoTodos);
+        botoesFiltro.put("susp", fBotaoSusp);
+
+        escolhaTexto = texto("", 13, true, ROXO_CLARO);
+        escolhaTexto.setPadding(0, dp(4), 0, dp(6));
+
+        cartoes.get("limpeza").add(cartao("Apps",
+                sub("1. Toque nos apps para escolher (eles ficam com ✓).\n2. Depois toque em Fechar, Suspender ou Reativar."),
+                linhaBotoes(fBotaoUso, fBotaoTodos, fBotaoSusp),
+                escolhaTexto,
                 listaCard,
                 linhaBotoes(
-                        botao("Selecionar todos", 0x33FFFFFF, this::selecionarTodos),
-                        botao("Atualizar lista", 0x33FFFFFF, this::atualizarApps)),
+                        botao("Marcar todos", 0x33FFFFFF, this::selecionarTodos),
+                        botao("Limpar escolha", 0x33FFFFFF, this::limparEscolha)),
                 linhaBotoes(
-                        botao("Fechar selecionados", ROXO_ESCURO, this::fecharSelecionados),
+                        botao("Fechar", ROXO_ESCURO, this::fecharSelecionados),
                         botao("Suspender", ROXO_ESCURO, this::suspenderSelecionados)),
                 linhaBotoes(
-                        botao("Reativar selecionados", 0x33FFFFFF, this::reativarSelecionados))));
+                        botao("Reativar", 0x33FFFFFF, this::reativarSelecionados),
+                        botao("Atualizar", 0x33FFFFFF, () -> atualizarApps(true)))));
 
         cartoes.get("limpeza").add(cartao("Forçar parada",
                 sub("Fecha todos os apps de terceiros que estão em uso. O Edusensi e o Shizuku continuam abertos."),
@@ -670,10 +709,17 @@ public class MainActivity extends Activity {
         atualizarRam();
     }
 
-    private void trocarFiltro(String chave, String nome) {
+    private void trocarFiltro(String chave) {
         filtroApps = chave;
-        if (filtroTexto != null) filtroTexto.setText("Mostrando: " + nome);
         renderApps();
+    }
+
+    // Destaca o filtro escolhido em roxo
+    private void pintarFiltros() {
+        for (Map.Entry<String, Button> e : botoesFiltro.entrySet()) {
+            boolean on = e.getKey().equals(filtroApps);
+            e.getValue().setBackground(on ? fundoBotao(ROXO_ESCURO) : fundoArred(0x33FFFFFF, 16, 0x33FFFFFF));
+        }
     }
 
     private void atualizarRam() {
@@ -699,29 +745,57 @@ public class MainActivity extends Activity {
         return m.find() ? Long.parseLong(m.group(1)) : -1;
     }
 
-    private void atualizarApps() {
+    // Lê os apps rodando agora. A lista de apps instalados só é relida ao tocar em Atualizar.
+    private void atualizarApps(boolean manual) {
         if (!pronto()) {
-            aviso("Conecte o Shizuku primeiro");
+            if (manual) aviso("Conecte o Shizuku primeiro");
             return;
         }
+        final boolean lerInstalados = manual || todosPacotes.isEmpty();
         fila.execute(() -> {
-            String lista = executar("pm list packages -3");
-            String rodando = executar("ps -A -o NAME");
-            List<String> pk = new ArrayList<>();
-            for (String l : lista.split("\n")) {
-                if (l.startsWith("package:")) pk.add(l.substring(8).trim());
+            List<String> pk = null;
+            if (lerInstalados) {
+                pk = new ArrayList<>();
+                for (String l : executar("pm list packages -3").split("\n")) {
+                    if (l.startsWith("package:")) pk.add(l.substring(8).trim());
+                }
             }
-            Set<String> uso = new HashSet<>();
-            for (String l : rodando.split("\n")) uso.add(l.trim());
+            Set<String> rodando = new HashSet<>();
+            for (String l : executar("ps -A -o NAME").split("\n")) rodando.add(l.trim());
+            final List<String> instalados = pk;
             ui.post(() -> {
-                todosPacotes.clear();
-                todosPacotes.addAll(pk);
+                if (instalados != null) {
+                    todosPacotes.clear();
+                    todosPacotes.addAll(instalados);
+                }
                 emUso.clear();
-                emUso.addAll(uso);
+                for (String p : todosPacotes) {
+                    for (String r : rodando) {
+                        if (r.equals(p) || r.startsWith(p + ":")) {
+                            emUso.add(p);
+                            break;
+                        }
+                    }
+                }
                 renderApps();
-                aviso("Lista atualizada: " + pk.size() + " apps");
+                if (manual) aviso("Lista atualizada: " + todosPacotes.size() + " apps");
             });
         });
+    }
+
+    // Nome bonito do app (ex.: "WhatsApp") em vez do nome técnico
+    private String nomeDoApp(String pacote) {
+        String n = nomesApps.get(pacote);
+        if (n == null) {
+            try {
+                n = getPackageManager().getApplicationLabel(
+                        getPackageManager().getApplicationInfo(pacote, 0)).toString();
+            } catch (Exception e) {
+                n = pacote;
+            }
+            nomesApps.put(pacote, n);
+        }
+        return n;
     }
 
     private List<String> pacotesVisiveis() {
@@ -739,27 +813,55 @@ public class MainActivity extends Activity {
         return r;
     }
 
+    // Cada app é uma linha que se marca com um toque: roxo + ✓ quando escolhido
     private void renderApps() {
+        pintarFiltros();
         if (listaApps == null) return;
         listaApps.removeAllViews();
         Set<String> suspensos = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
         List<String> visiveis = pacotesVisiveis();
         for (String pkg : visiveis) {
+            boolean marcado = selecionados.contains(pkg);
             boolean susp = suspensos.contains(pkg);
-            String situacao = susp ? "Suspenso" : (emUso.contains(pkg) ? "Em uso" : "Parado");
-            CheckBox cb = new CheckBox(this);
-            cb.setText(pkg + "\n" + situacao);
-            cb.setTextColor(TEXTO);
-            cb.setTextSize(13);
-            cb.setButtonTintList(ColorStateList.valueOf(ROXO));
-            cb.setChecked(selecionados.contains(pkg));
-            cb.setOnCheckedChangeListener((b, v) -> {
-                if (v) selecionados.add(pkg);
-                else selecionados.remove(pkg);
+            boolean rodando = emUso.contains(pkg);
+            String situacao = susp ? "Suspenso" : (rodando ? "Rodando agora" : "Parado");
+            int corSituacao = susp ? AMBAR : (rodando ? VERDE : SUB);
+
+            LinearLayout linhaApp = new LinearLayout(this);
+            linhaApp.setOrientation(LinearLayout.HORIZONTAL);
+            linhaApp.setGravity(Gravity.CENTER_VERTICAL);
+            linhaApp.setPadding(dp(14), dp(12), dp(14), dp(12));
+            linhaApp.setBackground(fundoArred(marcado ? 0x667C3AED : 0x14FFFFFF, 14,
+                    marcado ? ROXO : 0x22FFFFFF));
+            linhaApp.setClickable(true);
+            linhaApp.setOnClickListener(v -> {
+                animarToque(v);
+                if (selecionados.contains(pkg)) selecionados.remove(pkg);
+                else selecionados.add(pkg);
+                renderApps();
             });
-            listaApps.addView(cb);
+
+            LinearLayout textos = new LinearLayout(this);
+            textos.setOrientation(LinearLayout.VERTICAL);
+            textos.addView(texto(nomeDoApp(pkg), 15, true, TEXTO));
+            textos.addView(texto(situacao, 12, true, corSituacao));
+            linhaApp.addView(textos, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            TextView marca = texto(marcado ? "✓" : "○", 20, true, marcado ? LILAS : SUB);
+            marca.setGravity(Gravity.CENTER);
+            linhaApp.addView(marca, new LinearLayout.LayoutParams(dp(28), -2));
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, 0, 0, dp(8));
+            listaApps.addView(linhaApp, lp);
         }
-        if (visiveis.isEmpty()) listaApps.addView(texto("Nada nesta lista.", 12, false, SUB));
+        if (visiveis.isEmpty()) {
+            listaApps.addView(texto("Nenhum app nesta lista.", 13, false, SUB));
+        }
+        int n = selecionados.size();
+        if (escolhaTexto != null) {
+            escolhaTexto.setText(n == 0 ? "Nenhum app escolhido" : n + " app(s) escolhido(s)");
+        }
     }
 
     private void selecionarTodos() {
@@ -767,6 +869,11 @@ public class MainActivity extends Activity {
         boolean tudo = !vis.isEmpty() && selecionados.containsAll(vis);
         if (tudo) selecionados.removeAll(vis);
         else selecionados.addAll(vis);
+        renderApps();
+    }
+
+    private void limparEscolha() {
+        selecionados.clear();
         renderApps();
     }
 
@@ -780,8 +887,9 @@ public class MainActivity extends Activity {
             return;
         }
         rodar(comandos("am force-stop", alvo), s -> {
+            selecionados.removeAll(alvo);
             mostrarSaida(s);
-            atualizarApps();
+            atualizarApps(false);
         });
     }
 
@@ -832,7 +940,7 @@ public class MainActivity extends Activity {
         }
         rodar(comandos("am force-stop", alvo), s -> {
             mostrarSaida(s);
-            atualizarApps();
+            atualizarApps(false);
         });
     }
 
@@ -880,8 +988,11 @@ public class MainActivity extends Activity {
             boolean ok = pronto();
             if (veu != null) veu.setVisibility(ok ? View.GONE : View.VISIBLE);
             if (estado != null) {
-                estado.setText(ok ? "● Shizuku conectado" : "● Shizuku não conectado");
+                estado.setText(ok ? "● Shizuku\nconectado" : "● Shizuku\nnão conectado");
                 estado.setTextColor(ok ? VERDE : AMBAR);
+                estado.setBackground(ok
+                        ? fundoArred(0x2216A34A, 16, 0x6622C55E)
+                        : fundoArred(0x22FBBF24, 16, 0x66FBBF24));
             }
         });
     }
@@ -916,6 +1027,25 @@ public class MainActivity extends Activity {
 
     private boolean paisagem() {
         return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    // Botão principal em degradê roxo; os demais, cinza translúcido
+    private Drawable fundoBotao(int cor) {
+        if (cor == ROXO_ESCURO || cor == ROXO) {
+            GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{0xFFB06CFF, 0xFF6D28D9});
+            g.setCornerRadius(dp(16));
+            g.setStroke(dp(1), 0x66E9D5FF);
+            return g;
+        }
+        return fundoArred(cor, 16, 0x33FFFFFF);
+    }
+
+    // Efeito de toque: o elemento encolhe um pouco ao ser apertado e volta ao soltar
+    private void animarToque(View v) {
+        v.animate().cancel();
+        v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(80).withEndAction(() ->
+                v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()).start();
     }
 
     private GradientDrawable fundoArred(int cor, int raio, int borda) {
@@ -1025,8 +1155,18 @@ public class MainActivity extends Activity {
         b.setTextColor(Color.WHITE);
         b.setTextSize(14);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setPadding(dp(10), dp(12), dp(10), dp(12));
-        b.setBackground(fundoArred(cor, 16, 0x33FFFFFF));
+        b.setPadding(dp(10), dp(13), dp(10), dp(13));
+        // Ondulação ao tocar + leve encolhimento: deixa claro que o botão foi apertado
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), fundoBotao(cor), null));
+        b.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                v.animate().cancel();
+                v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(80).start();
+            } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                v.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
+            }
+            return false;
+        });
         if (acao != null) b.setOnClickListener(v -> acao.run());
         return b;
     }
