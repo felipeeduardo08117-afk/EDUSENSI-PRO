@@ -47,13 +47,13 @@ import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
 
-    static final int ROXO = 0xFFB06CFF;
-    static final int ROXO_ESCURO = 0xFF7C3AED;
-    static final int ROXO_CLARO = 0xFFC084FC;
-    static final int LILAS = 0xFFE9D5FF;
+    static final int ROXO = 0xFFF05A5A;
+    static final int ROXO_ESCURO = 0xFFB91C1C;
+    static final int ROXO_CLARO = 0xFFFCA5A5;
+    static final int LILAS = 0xFFFECACA;
     static final int TEXTO = 0xFFF5F3FF;
     static final int SUB = 0xFFA99CC4;
-    static final int CARTAO = 0xE6161022;
+    static final int CARTAO = 0xE6201010;
     static final int VERDE = 0xFF4ADE80;
     static final int AMBAR = 0xFFFBBF24;
 
@@ -68,6 +68,22 @@ public class MainActivity extends Activity {
             "com.samsung.android.incallui", "com.google.android.gms", "com.android.inputmethod.latin",
             "com.sec.android.inputmethod", "com.samsung.android.honeyboard"};
 
+    // Apps padrão que aparecem na lista (Google e Samsung, nomes mais comuns)
+    private static final Set<String> APPS_PADRAO = new HashSet<>(Arrays.asList(
+            "com.google.android.apps.maps", "com.google.android.calculator",
+            "com.sec.android.app.popupcalculator", "com.samsung.android.calculator",
+            "com.sec.android.gallery3d", "com.google.android.apps.photos",
+            "com.sec.android.app.camera", "com.google.android.GoogleCamera",
+            "com.samsung.android.messaging", "com.google.android.apps.messaging",
+            "com.sec.android.app.clockpackage", "com.google.android.deskclock",
+            "com.samsung.android.calendar", "com.google.android.calendar",
+            "com.samsung.android.app.contacts", "com.google.android.contacts",
+            "com.sec.android.app.myfiles", "com.google.android.apps.nbu.files",
+            "com.sec.android.app.sbrowser", "com.android.chrome",
+            "com.google.android.youtube", "com.google.android.gm",
+            "com.android.vending", "com.sec.android.app.samsungapps",
+            "com.samsung.android.app.notes", "com.google.android.keep"));
+
     interface OnInt { void mudou(int v); }
     interface OnBool { void mudou(boolean v); }
 
@@ -81,6 +97,8 @@ public class MainActivity extends Activity {
     private LinearLayout listaApps, confirmaDpi;
     private String abaAtual = "tela";
     private int segundosDpi;
+    private TextView larguraAtualTexto;
+    private String voltarDpi = "wm density reset";
     private int resPx;
     private final Map<String, String> nomesApps = new HashMap<>();
     private final Map<String, Drawable> icones = new HashMap<>();
@@ -141,6 +159,7 @@ public class MainActivity extends Activity {
         if (fundo != null) fundo.removeCallbacks(fundo.passo);
         ui.removeCallbacks(tickDpi);
         ui.removeCallbacks(atualizaAuto);
+        restaurarHz();
         super.onDestroy();
     }
 
@@ -166,7 +185,7 @@ public class MainActivity extends Activity {
         opcoesDesempenho.clear();
 
         raiz = new FrameLayout(this);
-        raiz.setBackgroundColor(0xFF0A0712);
+        raiz.setBackgroundColor(0xFF120606);
         fundo = new FundoView(this);
         raiz.addView(fundo, new FrameLayout.LayoutParams(-1, -1));
 
@@ -195,7 +214,7 @@ public class MainActivity extends Activity {
         m.setOrientation(LinearLayout.VERTICAL);
         m.setGravity(Gravity.CENTER_HORIZONTAL);
         m.setPadding(dp(6), dp(16), dp(6), dp(16));
-        m.setBackgroundColor(0xE00B0713);
+        m.setBackgroundColor(0xE0140707);
 
         TextView logo = texto("E", 22, true, Color.WHITE);
         logo.setGravity(Gravity.CENTER);
@@ -211,6 +230,20 @@ public class MainActivity extends Activity {
         pro.setGravity(Gravity.CENTER);
         m.addView(pro);
 
+        // Indicador do Shizuku logo abaixo da marca, bem visível
+        estado = texto("● Shizuku\nnão conectado", 13, true, AMBAR);
+        estado.setGravity(Gravity.CENTER);
+        estado.setLineSpacing(0, 1.1f);
+        estado.setPadding(dp(8), dp(12), dp(8), dp(12));
+        estado.setBackground(fundoArred(0x22FBBF24, 16, 0x66FBBF24));
+        estado.setOnClickListener(v -> {
+            animarToque(v);
+            pedirPermissao();
+        });
+        LinearLayout.LayoutParams lpEstado = new LinearLayout.LayoutParams(-1, -2);
+        lpEstado.setMargins(0, dp(14), 0, dp(6));
+        m.addView(estado, lpEstado);
+
         addBotaoMenu(m, "tela", "Tela", R.drawable.ic_tela);
         addBotaoMenu(m, "desempenho", "Desempenho", R.drawable.ic_desempenho);
         addBotaoMenu(m, "limpeza", "Limpeza", R.drawable.ic_limpeza);
@@ -218,18 +251,6 @@ public class MainActivity extends Activity {
         View espaco = new View(this);
         m.addView(espaco, new LinearLayout.LayoutParams(1, 0, 1f));
 
-        estado = texto("● Shizuku\nnão conectado", 11, true, AMBAR);
-        estado.setGravity(Gravity.CENTER);
-        estado.setLineSpacing(0, 1.15f);
-        estado.setPadding(dp(8), dp(10), dp(8), dp(10));
-        estado.setBackground(fundoArred(0x22FBBF24, 16, 0x66FBBF24));
-        estado.setOnClickListener(v -> {
-            animarToque(v);
-            pedirPermissao();
-        });
-        LinearLayout.LayoutParams lpEstado = new LinearLayout.LayoutParams(-1, -2);
-        lpEstado.setMargins(0, 0, 0, 0);
-        m.addView(estado, lpEstado);
         return m;
     }
 
@@ -336,13 +357,13 @@ public class MainActivity extends Activity {
 
     private View montarVeu() {
         FrameLayout f = new FrameLayout(this);
-        f.setBackgroundColor(0xCC0A0712);
+        f.setBackgroundColor(0xCC120606);
         f.setClickable(true);
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setGravity(Gravity.CENTER_HORIZONTAL);
         c.setPadding(dp(22), dp(24), dp(22), dp(22));
-        c.setBackground(fundoArred(0xF22A1B40, 26, 0x55A855F7));
+        c.setBackground(fundoArred(0xF23A1515, 26, 0x55EF4444));
         c.addView(texto("Conecte o Shizuku", 18, true, TEXTO));
         TextView t = texto("O Edusensi precisa do Shizuku conectado para abrir as abas.", 13, false, SUB);
         t.setGravity(Gravity.CENTER);
@@ -360,10 +381,14 @@ public class MainActivity extends Activity {
 
     private void paginaTela() {
         novaPagina("tela", "Tela", "Largura, taxa de atualização, toque e contador.");
-        final int[] dpiAlvo = {prefs.getInt("dpi_alvo", 643)};
+        final int[] dpiAlvo = {prefs.getInt("larg_dp", 411)};
 
-        LinearLayout sliderDpi = linhaSlider("Valor escolhido", 320, 900, dpiAlvo[0], "",
-                v -> dpiAlvo[0] = v);
+        LinearLayout sliderDpi = linhaSlider("Largura mínima (dp)", 320, 900, dpiAlvo[0], " dp",
+                v -> {
+                    dpiAlvo[0] = v;
+                    prefs.edit().putInt("larg_dp", v).apply();
+                });
+        larguraAtualTexto = sub("Agora: lendo...");
 
         confirmaDpi = new LinearLayout(this);
         confirmaDpi.setOrientation(LinearLayout.HORIZONTAL);
@@ -375,13 +400,15 @@ public class MainActivity extends Activity {
         confirmaDpi.addView(contagemDpi, new LinearLayout.LayoutParams(0, -2, 1f));
         confirmaDpi.addView(botao("Manter", ROXO_ESCURO, this::manterDpi), new LinearLayout.LayoutParams(-2, -2));
 
-        cartoes.get("tela").add(cartao("Largura mínima (DPI)",
-                sub("Mesmo número de Opções do desenvolvedor. Número maior deixa tudo menor."),
+        cartoes.get("tela").add(cartao("Largura mínima",
+                sub("Igual às Opções do desenvolvedor. Arraste e toque em Aplicar. Se não confirmar, volta sozinho em 10 s."),
                 sliderDpi,
+                larguraAtualTexto,
                 linhaBotoes(
-                        botao("Aplicar", ROXO_ESCURO, () -> aplicarDpi(dpiAlvo[0])),
-                        botao("Restaurar", 0x33FFFFFF, this::restaurarDpi)),
+                        botao("Aplicar", ROXO_ESCURO, () -> aplicarLargura(dpiAlvo[0])),
+                        botao("Restaurar", 0x33FFFFFF, this::restaurarLargura)),
                 confirmaDpi));
+        lerLargura();
 
         // Taxa de atualização
         float[] taxas = getWindowManager().getDefaultDisplay().getSupportedRefreshRates();
@@ -392,15 +419,16 @@ public class MainActivity extends Activity {
             if (Math.abs(t - 90f) < 2f) tem90 = true;
         }
         final float maximo = maxTaxa;
-        Button b90 = botao("90 Hz", 0x33FFFFFF, () -> aplicarHz(90f, 90f, "90 Hz"));
-        b90.setEnabled(tem90);
-        b90.setAlpha(tem90 ? 1f : 0.35f);
+        final Button[] bTaxas = new Button[4];
+        bTaxas[0] = botao("60 Hz", 0x33FFFFFF, () -> escolherHz(bTaxas, 0, 60f, 60f, "60 Hz"));
+        bTaxas[1] = botao("90 Hz", 0x33FFFFFF, () -> escolherHz(bTaxas, 1, 90f, 90f, "90 Hz"));
+        bTaxas[1].setEnabled(tem90);
+        bTaxas[1].setAlpha(tem90 ? 1f : 0.35f);
+        bTaxas[2] = botao("120 Hz", 0x33FFFFFF, () -> escolherHz(bTaxas, 2, 120f, 60f, "120 Hz"));
+        bTaxas[3] = botao("Máximo", 0x33FFFFFF, () -> escolherHz(bTaxas, 3, maximo, maximo, "Máximo"));
+        pintarEscolha(bTaxas, prefs.getInt("hz_escolhido", -1));
         cartoes.get("tela").add(cartao("Taxa de atualização",
-                linhaBotoes(
-                        botao("60 Hz", 0x33FFFFFF, () -> aplicarHz(60f, 60f, "60 Hz")),
-                        b90,
-                        botao("120 Hz", 0x33FFFFFF, () -> aplicarHz(120f, 60f, "120 Hz")),
-                        botao("Máximo", ROXO_ESCURO, () -> aplicarHz(maximo, maximo, "Máximo"))),
+                linhaBotoes(bTaxas[0], bTaxas[1], bTaxas[2], bTaxas[3]),
                 sub(tem90
                         ? "Máximo usa a maior taxa que o aparelho informa."
                         : "90 Hz não aparece no seu aparelho. Máximo usa a maior taxa que ele informa.")));
@@ -452,17 +480,99 @@ public class MainActivity extends Activity {
                 sTam, blocoPrev));
     }
 
-    private void aplicarDpi(int novo) {
-        int anterior = prefs.getInt("dpi_atual", 0);
-        prefs.edit().putInt("dpi_anterior", anterior).putInt("dpi_atual", novo)
-                .putInt("dpi_alvo", novo).apply();
-        rodar("wm density " + novo, s -> {
-            if (confirmaDpi != null) confirmaDpi.setVisibility(View.VISIBLE);
-            segundosDpi = 10;
-            contagemDpi.setText("Volta sozinho em 10 s se não confirmar.");
-            ui.removeCallbacks(tickDpi);
-            ui.postDelayed(tickDpi, 1000);
+    // Menor lado da tela em pixels (lido do wm size)
+    private int menorLadoPx(String s) {
+        Matcher m = Pattern.compile("Override size: (\\d+)x(\\d+)").matcher(s);
+        if (!m.find()) {
+            m = Pattern.compile("Physical size: (\\d+)x(\\d+)").matcher(s);
+            if (!m.find()) return 0;
+        }
+        return Math.min(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)));
+    }
+
+    // Densidade atual (Override se existir, senão a de fábrica)
+    private int densidadeAtual(String s) {
+        Matcher m = Pattern.compile("Override density: (\\d+)").matcher(s);
+        if (!m.find()) {
+            m = Pattern.compile("Physical density: (\\d+)").matcher(s);
+            if (!m.find()) return 0;
+        }
+        return Integer.parseInt(m.group(1));
+    }
+
+    // Largura mínima real que o sistema está usando (igual às Opções do desenvolvedor)
+    private int swAtual() {
+        Matcher m = Pattern.compile("sw(\\d+)dp").matcher(executar("am get-config"));
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
+    private void lerLargura() {
+        if (!pronto()) return;
+        fila.execute(() -> {
+            int sw = swAtual();
+            if (sw == 0) {
+                String s = executar("wm size; wm density");
+                int lado = menorLadoPx(s);
+                int d = densidadeAtual(s);
+                if (lado == 0 || d == 0) return;
+                sw = lado * 160 / d;
+            }
+            final int valor = sw;
+            ui.post(() -> {
+                if (larguraAtualTexto != null) larguraAtualTexto.setText("Agora: " + valor + " dp");
+            });
         });
+    }
+
+    // Calcula a densidade para a largura pedida, confere o valor real e pede confirmação
+    private void aplicarLargura(int dp) {
+        if (!pronto()) {
+            aviso("Conecte o Shizuku primeiro");
+            return;
+        }
+        if (dp < 320 || dp > 900) {
+            aviso("Use um valor entre 320 e 900");
+            return;
+        }
+        fila.execute(() -> {
+            String s = executar("wm size; wm density");
+            int lado = menorLadoPx(s);
+            if (lado == 0) {
+                ui.post(() -> mostrarSaida(s));
+                return;
+            }
+            // Guarda o valor de fábrica da primeira mudança, para o Restaurar
+            String voltar = s.contains("Override density")
+                    ? "wm density " + densidadeAtual(s) : "wm density reset";
+            if (!prefs.contains("dpi_original")) {
+                prefs.edit().putString("dpi_original", voltar).apply();
+            }
+            int dens = lado * 160 / dp;
+            for (int t = 0; t < 4; t++) {
+                executar("wm density " + dens);
+                int sw = swAtual();
+                if (sw == 0 || sw == dp) break;
+                int novo = Math.round(dens * (float) sw / dp);
+                if (novo == dens) break;
+                dens = novo;
+            }
+            executar("wm density " + dens);
+            final int usado = dens;
+            ui.post(() -> {
+                mostrarSaida("Densidade usada: " + usado);
+                voltarDpi = voltar;
+                mostrarConfirmacaoDpi();
+                lerLargura();
+            });
+        });
+    }
+
+    private void mostrarConfirmacaoDpi() {
+        if (confirmaDpi != null) confirmaDpi.setVisibility(View.VISIBLE);
+        segundosDpi = 10;
+        if (contagemDpi != null) contagemDpi.setText("Volta sozinho em 10 s se não confirmar.");
+        ui.removeCallbacks(tickDpi);
+        ui.postDelayed(tickDpi, 1000);
     }
 
     private void manterDpi() {
@@ -471,30 +581,82 @@ public class MainActivity extends Activity {
         aviso("Largura mantida");
     }
 
+    // Sem confirmação em 10 s (ou ao tocar em Voltar): volta à largura anterior
     private void reverterDpi() {
         ui.removeCallbacks(tickDpi);
-        int anterior = prefs.getInt("dpi_anterior", 0);
-        prefs.edit().putInt("dpi_atual", anterior).apply();
-        String cmd = anterior == 0 ? "wm density reset" : "wm density " + anterior;
-        rodar(cmd, s -> {
+        rodar(voltarDpi, s -> {
             if (confirmaDpi != null) confirmaDpi.setVisibility(View.GONE);
-            aviso("Largura voltou ao valor anterior");
+            lerLargura();
+            aviso("Largura voltou ao normal");
         });
     }
 
-    private void restaurarDpi() {
+    // Volta à largura de fábrica guardada antes da primeira mudança
+    private void restaurarLargura() {
+        String original = prefs.getString("dpi_original", null);
+        if (original == null) {
+            aviso("O app ainda não mudou a largura");
+            return;
+        }
         ui.removeCallbacks(tickDpi);
-        prefs.edit().putInt("dpi_atual", 0).apply();
-        rodar("wm density reset", s -> {
+        rodar(original, s -> {
+            prefs.edit().remove("dpi_original").apply();
             if (confirmaDpi != null) confirmaDpi.setVisibility(View.GONE);
+            lerLargura();
             aviso("Largura restaurada");
         });
     }
 
+    // Marca a taxa escolhida e aplica
+    private void escolherHz(Button[] bs, int i, float pico, float min, String nome) {
+        prefs.edit().putInt("hz_escolhido", i).apply();
+        pintarEscolha(bs, i);
+        aplicarHz(pico, min, nome);
+    }
+
+    private void pintarEscolha(Button[] bs, int escolhido) {
+        for (int i = 0; i < bs.length; i++) {
+            if (bs[i] == null) continue;
+            boolean on = i == escolhido;
+            Drawable fundo = on ? fundoBotao(ROXO_ESCURO) : fundoArred(0x33FFFFFF, 16, 0x33FFFFFF);
+            bs[i].setBackground(new RippleDrawable(ColorStateList.valueOf(0x66FFFFFF), fundo, null));
+            bs[i].setTextColor(on ? Color.WHITE : LILAS);
+        }
+    }
+
+    // Antes de mudar, guarda a taxa que o celular tinha (para devolver ao fechar o app)
     private void aplicarHz(float pico, float minimo, String nome) {
-        rodar("settings put system peak_refresh_rate " + pico
-                + "; settings put system min_refresh_rate " + minimo,
-                s -> aviso("Taxa: " + nome));
+        if (!pronto()) {
+            aviso("Conecte o Shizuku primeiro");
+            return;
+        }
+        fila.execute(() -> {
+            if (!prefs.contains("hz_antes_pico")) {
+                String p = executar("settings get system peak_refresh_rate").trim();
+                String m = executar("settings get system min_refresh_rate").trim();
+                prefs.edit().putString("hz_antes_pico", p).putString("hz_antes_min", m).apply();
+            }
+            executar("settings put system peak_refresh_rate " + pico
+                    + "; settings put system min_refresh_rate " + minimo);
+            ui.post(() -> aviso("Taxa: " + nome));
+        });
+    }
+
+    // Ao fechar o app, devolve a taxa original do celular (adaptável, 60, etc.)
+    private void restaurarHz() {
+        if (!prefs.contains("hz_antes_pico")) return;
+        String p = prefs.getString("hz_antes_pico", "null");
+        String m = prefs.getString("hz_antes_min", "null");
+        prefs.edit().remove("hz_antes_pico").remove("hz_antes_min").apply();
+        String cmd = comandoHz("peak_refresh_rate", p) + "; " + comandoHz("min_refresh_rate", m);
+        fila.execute(() -> executar(cmd));
+    }
+
+    private String comandoHz(String chave, String valor) {
+        if (valor == null || valor.isEmpty() || valor.equals("null")) {
+            return "settings delete system " + chave;
+        }
+        return "settings put system " + chave + " " + valor;
     }
 
     private void animacoes(boolean desligar) {
@@ -540,7 +702,7 @@ public class MainActivity extends Activity {
                 linha("Booster Desempenho",
                         "Liga tudo marcado abaixo que ajuda o desempenho. Desliga e volta ao original.",
                         booster));
-        cardBooster.setBackground(fundoArred(0x66A855F7, 22, ROXO));
+        cardBooster.setBackground(fundoArred(0x66EF4444, 22, ROXO));
         cartoes.get("desempenho").add(cardBooster);
 
         // Resolução do jogo: arrasto em pixels, com três opções
@@ -738,9 +900,16 @@ public class MainActivity extends Activity {
         fila.execute(() -> {
             List<String> pk = null;
             if (lerInstalados) {
+                // Só apps que o usuário baixou + apps padrão conhecidos (sem apps do sistema)
+                Set<String> baixados = new HashSet<>();
+                for (String l : executar("pm list packages -3").split("\n")) {
+                    if (l.startsWith("package:")) baixados.add(l.substring(8).trim());
+                }
                 pk = new ArrayList<>();
                 for (String l : executar("pm list packages").split("\n")) {
-                    if (l.startsWith("package:")) pk.add(l.substring(8).trim());
+                    if (!l.startsWith("package:")) continue;
+                    String p = l.substring(8).trim();
+                    if (baixados.contains(p) || APPS_PADRAO.contains(p)) pk.add(p);
                 }
             }
             Set<String> rodando = new HashSet<>();
@@ -825,7 +994,7 @@ public class MainActivity extends Activity {
             linhaApp.setOrientation(LinearLayout.HORIZONTAL);
             linhaApp.setGravity(Gravity.CENTER_VERTICAL);
             linhaApp.setPadding(dp(14), dp(12), dp(14), dp(12));
-            linhaApp.setBackground(fundoArred(marcado ? 0x667C3AED : 0x14FFFFFF, 14,
+            linhaApp.setBackground(fundoArred(marcado ? 0x66B91C1C : 0x14FFFFFF, 14,
                     marcado ? ROXO : 0x22FFFFFF));
             linhaApp.setClickable(true);
             linhaApp.setOnClickListener(v -> {
@@ -1023,9 +1192,9 @@ public class MainActivity extends Activity {
     private Drawable fundoBotao(int cor) {
         if (cor == ROXO_ESCURO || cor == ROXO) {
             GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{0xFFB06CFF, 0xFF6D28D9});
+                    new int[]{0xFFF05A5A, 0xFF7F1D1D});
             g.setCornerRadius(dp(16));
-            g.setStroke(dp(1), 0x66E9D5FF);
+            g.setStroke(dp(1), 0x66FECACA);
             return g;
         }
         return fundoArred(cor, 16, 0x33FFFFFF);
@@ -1065,7 +1234,7 @@ public class MainActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(16), dp(14), dp(16), dp(16));
-        c.setBackground(fundoArred(CARTAO, 22, 0x38A855F7));
+        c.setBackground(fundoArred(CARTAO, 22, 0x38EF4444));
         if (titulo != null) {
             TextView t = texto(titulo, 15, true, TEXTO);
             t.setPadding(0, 0, 0, dp(4));
@@ -1151,9 +1320,9 @@ public class MainActivity extends Activity {
         b.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) {
                 v.animate().cancel();
-                v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(80).start();
+                v.animate().scaleX(0.93f).scaleY(0.93f).alpha(0.7f).setDuration(80).start();
             } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
-                v.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
+                v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).start();
             }
             return false;
         });
@@ -1200,7 +1369,7 @@ public class MainActivity extends Activity {
             linha.setStyle(Paint.Style.STROKE);
             linha.setStrokeWidth(1.6f);
             ponto.setStyle(Paint.Style.FILL);
-            ponto.setColor(0x8CD8B4FE);
+            ponto.setColor(0x8CFCA5A5);
         }
 
         private void mover() {
@@ -1235,7 +1404,7 @@ public class MainActivity extends Activity {
                     float dy = (pts[i][1] - pts[j][1]) * h;
                     float d = (float) Math.sqrt(dx * dx + dy * dy);
                     if (d < 170) {
-                        linha.setColor(Color.argb((int) (90 * (1 - d / 170f)), 168, 85, 247));
+                        linha.setColor(Color.argb((int) (90 * (1 - d / 170f)), 239, 68, 68));
                         c.drawLine(pts[i][0] * w, pts[i][1] * h, pts[j][0] * w, pts[j][1] * h, linha);
                     }
                 }
