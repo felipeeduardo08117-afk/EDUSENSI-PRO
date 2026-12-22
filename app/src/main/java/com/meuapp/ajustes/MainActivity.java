@@ -47,8 +47,8 @@ import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
 
-    static final int ROXO = 0xFFF05A5A;
-    static final int ROXO_ESCURO = 0xFFB91C1C;
+    static final int ROXO = 0xFFFF3B3B;
+    static final int ROXO_ESCURO = 0xFFE01B1B;
     static final int ROXO_CLARO = 0xFFFCA5A5;
     static final int LILAS = 0xFFFECACA;
     static final int TEXTO = 0xFFF5F3FF;
@@ -363,7 +363,7 @@ public class MainActivity extends Activity {
         c.setOrientation(LinearLayout.VERTICAL);
         c.setGravity(Gravity.CENTER_HORIZONTAL);
         c.setPadding(dp(22), dp(24), dp(22), dp(22));
-        c.setBackground(fundoArred(0xF2141414, 26, 0x55EF4444));
+        c.setBackground(fundoArred(0xF2141414, 26, 0x66FF3B3B));
         c.addView(texto("Conecte o Shizuku", 18, true, TEXTO));
         TextView t = texto("O Edusensi precisa do Shizuku conectado para abrir as abas.", 13, false, SUB);
         t.setGravity(Gravity.CENTER);
@@ -509,14 +509,12 @@ public class MainActivity extends Activity {
     private void lerLargura() {
         if (!pronto()) return;
         fila.execute(() -> {
-            int sw = swAtual();
-            if (sw == 0) {
-                String s = executar("wm size; wm density");
-                int lado = menorLadoPx(s);
-                int d = densidadeAtual(s);
-                if (lado == 0 || d == 0) return;
-                sw = lado * 160 / d;
-            }
+            // Mesma conta que o Aplicar usa (lado menor * 160 / densidade), então mostra o valor que está no celular
+            String s = executar("wm size; wm density");
+            int lado = menorLadoPx(s);
+            int d = densidadeAtual(s);
+            int sw = (lado == 0 || d == 0) ? swAtual() : lado * 160 / d;
+            if (sw == 0) return;
             final int valor = sw;
             ui.post(() -> {
                 if (larguraAtualTexto != null) larguraAtualTexto.setText("Agora: " + valor + " dp");
@@ -691,7 +689,7 @@ public class MainActivity extends Activity {
                 linha("Booster Desempenho",
                         "Liga tudo marcado abaixo que ajuda o desempenho. Desliga e volta ao original.",
                         booster));
-        cardBooster.setBackground(fundoArred(0x66EF4444, 22, ROXO));
+        cardBooster.setBackground(fundoArred(0x77FF3B3B, 22, ROXO));
         cartoes.get("desempenho").add(cardBooster);
 
         // Resolução do jogo: arrasto em pixels, com três opções
@@ -983,7 +981,7 @@ public class MainActivity extends Activity {
             linhaApp.setOrientation(LinearLayout.HORIZONTAL);
             linhaApp.setGravity(Gravity.CENTER_VERTICAL);
             linhaApp.setPadding(dp(14), dp(12), dp(14), dp(12));
-            linhaApp.setBackground(fundoArred(marcado ? 0x66B91C1C : 0x14FFFFFF, 14,
+            linhaApp.setBackground(fundoArred(marcado ? 0x88E01B1B : 0x14FFFFFF, 14,
                     marcado ? ROXO : 0x22FFFFFF));
             linhaApp.setClickable(true);
             linhaApp.setOnClickListener(v -> {
@@ -1182,7 +1180,7 @@ public class MainActivity extends Activity {
     private Drawable fundoBotao(int cor) {
         if (cor == ROXO_ESCURO || cor == ROXO) {
             GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{0xFFF05A5A, 0xFF7F1D1D});
+                    new int[]{0xFFFF3B3B, 0xFF9E1B1B});
             g.setCornerRadius(dp(16));
             g.setStroke(dp(1), 0x66FECACA);
             return g;
@@ -1224,7 +1222,7 @@ public class MainActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(16), dp(14), dp(16), dp(16));
-        c.setBackground(fundoArred(CARTAO, 22, 0x38EF4444));
+        c.setBackground(fundoArred(CARTAO, 22, 0x40FF3B3B));
         if (titulo != null) {
             TextView t = texto(titulo, 15, true, TEXTO);
             t.setPadding(0, 0, 0, dp(4));
@@ -1394,7 +1392,7 @@ public class MainActivity extends Activity {
                     float dy = (pts[i][1] - pts[j][1]) * h;
                     float d = (float) Math.sqrt(dx * dx + dy * dy);
                     if (d < 170) {
-                        linha.setColor(Color.argb((int) (90 * (1 - d / 170f)), 239, 68, 68));
+                        linha.setColor(Color.argb((int) (90 * (1 - d / 170f)), 255, 59, 59));
                         c.drawLine(pts[i][0] * w, pts[i][1] * h, pts[j][0] * w, pts[j][1] * h, linha);
                     }
                 }
