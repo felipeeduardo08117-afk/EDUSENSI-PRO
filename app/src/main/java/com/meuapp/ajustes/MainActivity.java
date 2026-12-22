@@ -47,8 +47,8 @@ import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
 
-    static final int ROXO = 0xFFFF3B3B;
-    static final int ROXO_ESCURO = 0xFFE01B1B;
+    static final int ROXO = 0xFFFF1A1A;
+    static final int ROXO_ESCURO = 0xFFC80000;
     static final int ROXO_CLARO = 0xFFFCA5A5;
     static final int LILAS = 0xFFFECACA;
     static final int TEXTO = 0xFFF5F3FF;
@@ -407,6 +407,7 @@ public class MainActivity extends Activity {
                 linhaBotoes(
                         botao("Aplicar", ROXO_ESCURO, () -> aplicarLargura(dpiAlvo[0])),
                         botao("Restaurar", 0x33FFFFFF, this::restaurarLargura)),
+                linhaBotoes(botao("Ver leitura da largura", 0x33FFFFFF, this::verLeituraLargura)),
                 confirmaDpi));
         lerLargura();
 
@@ -506,15 +507,28 @@ public class MainActivity extends Activity {
         return m.find() ? Integer.parseInt(m.group(1)) : 0;
     }
 
+    // Mostra a leitura bruta do sistema, para comparar com as Opções do desenvolvedor
+    private void verLeituraLargura() {
+        rodar("echo '--- am get-config:'; am get-config | grep -o 'sw[0-9]*dp'; echo '--- wm size:'; wm size; echo '--- wm density:'; wm density",
+                s -> new android.app.AlertDialog.Builder(this)
+                        .setTitle("Leitura da largura")
+                        .setMessage(s == null || s.trim().isEmpty() ? "Sem resposta do sistema." : s.trim())
+                        .setPositiveButton("OK", null)
+                        .show());
+    }
+
     private void lerLargura() {
         if (!pronto()) return;
         fila.execute(() -> {
-            // Mesma conta que o Aplicar usa (lado menor * 160 / densidade), então mostra o valor que está no celular
-            String s = executar("wm size; wm density");
-            int lado = menorLadoPx(s);
-            int d = densidadeAtual(s);
-            int sw = (lado == 0 || d == 0) ? swAtual() : lado * 160 / d;
-            if (sw == 0) return;
+            // Lê a largura que o sistema está usando (igual às Opções do desenvolvedor)
+            int sw = swAtual();
+            if (sw == 0) {
+                String s = executar("wm size; wm density");
+                int lado = menorLadoPx(s);
+                int d = densidadeAtual(s);
+                if (lado == 0 || d == 0) return;
+                sw = lado * 160 / d;
+            }
             final int valor = sw;
             ui.post(() -> {
                 if (larguraAtualTexto != null) larguraAtualTexto.setText("Agora: " + valor + " dp");
@@ -981,7 +995,7 @@ public class MainActivity extends Activity {
             linhaApp.setOrientation(LinearLayout.HORIZONTAL);
             linhaApp.setGravity(Gravity.CENTER_VERTICAL);
             linhaApp.setPadding(dp(14), dp(12), dp(14), dp(12));
-            linhaApp.setBackground(fundoArred(marcado ? 0x88E01B1B : 0x14FFFFFF, 14,
+            linhaApp.setBackground(fundoArred(marcado ? 0xAAC80000 : 0x14FFFFFF, 14,
                     marcado ? ROXO : 0x22FFFFFF));
             linhaApp.setClickable(true);
             linhaApp.setOnClickListener(v -> {
@@ -1180,7 +1194,7 @@ public class MainActivity extends Activity {
     private Drawable fundoBotao(int cor) {
         if (cor == ROXO_ESCURO || cor == ROXO) {
             GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{0xFFFF3B3B, 0xFF9E1B1B});
+                    new int[]{0xFFFF1A1A, 0xFF8A0000});
             g.setCornerRadius(dp(16));
             g.setStroke(dp(1), 0x66FECACA);
             return g;
@@ -1392,7 +1406,7 @@ public class MainActivity extends Activity {
                     float dy = (pts[i][1] - pts[j][1]) * h;
                     float d = (float) Math.sqrt(dx * dx + dy * dy);
                     if (d < 170) {
-                        linha.setColor(Color.argb((int) (90 * (1 - d / 170f)), 255, 59, 59));
+                        linha.setColor(Color.argb((int) (90 * (1 - d / 170f)), 255, 20, 20));
                         c.drawLine(pts[i][0] * w, pts[i][1] * h, pts[j][0] * w, pts[j][1] * h, linha);
                     }
                 }
