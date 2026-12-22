@@ -301,6 +301,7 @@ public class MainActivity extends Activity {
         boolean ok = pronto();
         if (veu != null) veu.setVisibility(ok ? View.GONE : View.VISIBLE);
         if (ok && "limpeza".equals(chave)) atualizarApps(false);
+        if (ok) lerLargura();
     }
 
     private LinearLayout novaPagina(String chave, String titulo, String subtitulo) {
@@ -610,7 +611,9 @@ public class MainActivity extends Activity {
     private void escolherHz(Button[] bs, int i, float pico, float min, String nome) {
         prefs.edit().putInt("hz_escolhido", i).apply();
         pintarEscolha(bs, i);
-        aplicarHz(pico, min, nome);
+        // 0 = Padrão, 1 = Adaptável (90 e 120), 2 = Alto (Máximo): é o modo que a tela de configurações mostra
+        int modo = i == 0 ? 0 : (i == 3 ? 2 : 1);
+        aplicarHz(modo, pico, min, nome);
     }
 
     private void pintarEscolha(Button[] bs, int escolhido) {
@@ -624,15 +627,23 @@ public class MainActivity extends Activity {
     }
 
     // Antes de mudar, guarda a taxa que o celular tinha (para devolver ao fechar o app)
-    private void aplicarHz(float pico, float minimo, String nome) {
+    private void aplicarHz(int modo, float pico, float minimo, String nome) {
         if (!pronto()) {
             aviso("Conecte o Shizuku primeiro");
             return;
         }
+        String cmd = modo == 0
+                ? "settings put secure refresh_rate_mode 0; settings delete system peak_refresh_rate"
+                  + "; settings delete system min_refresh_rate"
+                : "settings put secure refresh_rate_mode " + modo
+                  + "; settings put system peak_refresh_rate " + pico
+                  + "; settings put system min_refresh_rate " + minimo;
         fila.execute(() -> {
-            executar("settings put system peak_refresh_rate " + pico
-                    + "; settings put system min_refresh_rate " + minimo);
-            ui.post(() -> aviso("Taxa: " + nome));
+            String saida = executar(cmd + "; echo modo: $(settings get secure refresh_rate_mode)");
+            ui.post(() -> {
+                mostrarSaida(saida);
+                aviso("Taxa: " + nome);
+            });
         });
     }
 
@@ -1123,6 +1134,7 @@ public class MainActivity extends Activity {
     private void atualizarStatus() {
         ui.post(() -> {
             boolean ok = pronto();
+            if (ok) lerLargura();
             if (veu != null) veu.setVisibility(ok ? View.GONE : View.VISIBLE);
             if (estado != null) {
                 estado.setText(ok ? "● Shizuku\nconectado" : "● Shizuku\nnão conectado");
