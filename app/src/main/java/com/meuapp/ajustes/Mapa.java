@@ -1,0 +1,180 @@
+package com.meuapp.ajustes;
+
+import android.content.SharedPreferences;
+import android.util.Base64;
+import android.view.KeyEvent;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+// Um perfil do mapeador (botões, analógico e vista) de um jogo.
+// As posições são guardadas em fração da tela (0 a 1): mudar a resolução ou o DPI não tira os botões do lugar.
+final class Mapa {
+
+    static final int MOUSE_E = 90001, MOUSE_D = 90002, MOUSE_MEIO = 90003,
+            MOUSE_4 = 90004, MOUSE_5 = 90005, RODA_CIMA = 90006, RODA_BAIXO = 90007;
+
+    static final String[] TIPOS = {"toque", "segurar", "alternar", "turbo", "duplo", "soltar", "deslizar", "habilidade"};
+    static final String[] NOMES_TIPOS = {"Toque", "Segurar", "Liga/Desliga", "Turbo", "Toque duplo",
+            "Ao soltar", "Deslizar", "Habilidade"};
+    static final String[] AJUDA_TIPOS = {
+            "Um toque quando você aperta a tecla.",
+            "Fica apertado enquanto você segura a tecla.",
+            "Aperta uma vez para prender, aperta de novo para soltar.",
+            "Repete o toque enquanto você segura.",
+            "Dois toques rápidos.",
+            "Toca só quando você solta a tecla.",
+            "Arrasta o dedo na direção escolhida.",
+            "Segure a tecla e mire com o mouse dentro do círculo; solte para usar."};
+
+    static class Botao {
+        String tipo = "toque";
+        String nome = "";
+        int tecla = 0;
+        float x = 0.5f, y = 0.5f;
+        int duracao = 60, atraso = 0, intervalo = 80;
+        int direcao = 0, distancia = 120;   // distância em dp (deslizar e habilidade)
+        int precisao = 100;                 // % da sensibilidade da vista enquanto estiver ativo
+        int tamanho = 46, alfa = 70;
+        boolean segueMira = false;          // o dedo acompanha o mouse (botão de atirar)
+
+        JSONObject json() throws Exception {
+            JSONObject o = new JSONObject();
+            o.put("tipo", tipo).put("nome", nome).put("tecla", tecla).put("x", x).put("y", y)
+                    .put("duracao", duracao).put("atraso", atraso).put("intervalo", intervalo)
+                    .put("direcao", direcao).put("distancia", distancia).put("precisao", precisao)
+                    .put("tamanho", tamanho).put("alfa", alfa).put("segueMira", segueMira);
+            return o;
+        }
+
+        static Botao de(JSONObject o) {
+            Botao b = new Botao();
+            b.tipo = o.optString("tipo", "toque");
+            b.nome = o.optString("nome", "");
+            b.tecla = o.optInt("tecla", 0);
+            b.x = (float) o.optDouble("x", 0.5);
+            b.y = (float) o.optDouble("y", 0.5);
+            b.duracao = o.optInt("duracao", 60);
+            b.atraso = o.optInt("atraso", 0);
+            b.intervalo = Math.max(30, o.optInt("intervalo", 80));
+            b.direcao = o.optInt("direcao", 0);
+            b.distancia = o.optInt("distancia", 120);
+            b.precisao = o.optInt("precisao", 100);
+            b.tamanho = o.optInt("tamanho", 46);
+            b.alfa = o.optInt("alfa", 70);
+            b.segueMira = o.optBoolean("segueMira", false);
+            return b;
+        }
+    }
+
+    final List<Botao> botoes = new ArrayList<>();
+
+    // Analógico (andar)
+    boolean joyLigado = false;
+    float joyX = 0.17f, joyY = 0.70f;
+    int joyRaio = 70;                       // dp
+    final int[] joyTeclas = {KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_D};
+    int joyCorrer = KeyEvent.KEYCODE_SHIFT_LEFT, joyAndar = 0;
+    int joyForcaCorrer = 170, joyForcaAndar = 45;   // % do raio
+
+    // Vista (câmera)
+    boolean vistaLigada = false;
+    float vistaX = 0.70f, vistaY = 0.45f;
+    int sensX = 100, sensY = 100;           // % do movimento do mouse
+    boolean inverterY = false;
+
+    String texto() {
+        try {
+            JSONObject o = new JSONObject();
+            JSONArray a = new JSONArray();
+            for (Botao b : botoes) a.put(b.json());
+            o.put("botoes", a);
+            o.put("joy", joyLigado).put("jx", joyX).put("jy", joyY).put("jr", joyRaio)
+                    .put("jw", joyTeclas[0]).put("ja", joyTeclas[1]).put("js", joyTeclas[2]).put("jd", joyTeclas[3])
+                    .put("jc", joyCorrer).put("jn", joyAndar).put("jfc", joyForcaCorrer).put("jfa", joyForcaAndar);
+            o.put("vista", vistaLigada).put("vx", vistaX).put("vy", vistaY)
+                    .put("sx", sensX).put("sy", sensY).put("iy", inverterY);
+            return o.toString();
+        } catch (Exception erro) {
+            return "{}";
+        }
+    }
+
+    static Mapa de(String texto) {
+        Mapa m = new Mapa();
+        try {
+            JSONObject o = new JSONObject(texto);
+            JSONArray a = o.optJSONArray("botoes");
+            if (a != null) {
+                for (int i = 0; i < a.length(); i++) m.botoes.add(Botao.de(a.getJSONObject(i)));
+            }
+            m.joyLigado = o.optBoolean("joy", false);
+            m.joyX = (float) o.optDouble("jx", m.joyX);
+            m.joyY = (float) o.optDouble("jy", m.joyY);
+            m.joyRaio = o.optInt("jr", m.joyRaio);
+            m.joyTeclas[0] = o.optInt("jw", m.joyTeclas[0]);
+            m.joyTeclas[1] = o.optInt("ja", m.joyTeclas[1]);
+            m.joyTeclas[2] = o.optInt("js", m.joyTeclas[2]);
+            m.joyTeclas[3] = o.optInt("jd", m.joyTeclas[3]);
+            m.joyCorrer = o.optInt("jc", m.joyCorrer);
+            m.joyAndar = o.optInt("jn", m.joyAndar);
+            m.joyForcaCorrer = o.optInt("jfc", m.joyForcaCorrer);
+            m.joyForcaAndar = o.optInt("jfa", m.joyForcaAndar);
+            m.vistaLigada = o.optBoolean("vista", false);
+            m.vistaX = (float) o.optDouble("vx", m.vistaX);
+            m.vistaY = (float) o.optDouble("vy", m.vistaY);
+            m.sensX = o.optInt("sx", 100);
+            m.sensY = o.optInt("sy", 100);
+            m.inverterY = o.optBoolean("iy", false);
+        } catch (Exception erro) {
+            // perfil vazio ou estragado: começa do zero
+        }
+        return m;
+    }
+
+    static Mapa carregar(SharedPreferences p, String pacote, int slot) {
+        return de(p.getString("mapa_" + pacote + "_" + slot, "{}"));
+    }
+
+    void salvar(SharedPreferences p, String pacote, int slot) {
+        p.edit().putString("mapa_" + pacote + "_" + slot, texto()).apply();
+    }
+
+    // Código para copiar e compartilhar o perfil
+    String codigo() {
+        return "ESP1:" + Base64.encodeToString(texto().getBytes(), Base64.NO_WRAP);
+    }
+
+    static Mapa doCodigo(String c) {
+        if (c == null || !c.trim().startsWith("ESP1:")) return null;
+        try {
+            return de(new String(Base64.decode(c.trim().substring(5), Base64.NO_WRAP)));
+        } catch (IllegalArgumentException erro) {
+            return null;
+        }
+    }
+
+    static String nomeTecla(int k) {
+        if (k == 0) return "?";
+        switch (k) {
+            case MOUSE_E: return "M1";
+            case MOUSE_D: return "M2";
+            case MOUSE_MEIO: return "M3";
+            case MOUSE_4: return "M4";
+            case MOUSE_5: return "M5";
+            case RODA_CIMA: return "R↑";
+            case RODA_BAIXO: return "R↓";
+            case KeyEvent.KEYCODE_SPACE: return "Espaço";
+            case KeyEvent.KEYCODE_SHIFT_LEFT: return "Shift";
+            case KeyEvent.KEYCODE_CTRL_LEFT: return "Ctrl";
+            case KeyEvent.KEYCODE_ALT_LEFT: return "Alt";
+            case KeyEvent.KEYCODE_TAB: return "Tab";
+            case KeyEvent.KEYCODE_GRAVE: return "'";
+            default:
+                return KeyEvent.keyCodeToString(k).replace("KEYCODE_", "");
+        }
+    }
+}
