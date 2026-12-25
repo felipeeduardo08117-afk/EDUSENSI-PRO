@@ -63,6 +63,8 @@ public class MapeadorService extends AccessibilityService {
     private final HashMap<Mapa.Botao, Integer> preso = new HashMap<>();
     private final HashMap<Mapa.Botao, Runnable> agendados = new HashMap<>();
     private final ArrayList<Mapa.Botao> precisos = new ArrayList<>();
+    private final HashMap<Mapa.Botao, Long> miraDesde = new HashMap<>();   // quando a tecla desceu
+    private final ArrayList<Mapa.Botao> miraAberta = new ArrayList<>();
     private final boolean[] joyApertado = new boolean[4];
     private boolean joyCorrendo, joyDevagar;
     private int dedoJoy = 0, dedoVista = 0, dedoSeta = 0;
@@ -149,6 +151,8 @@ public class MapeadorService extends AccessibilityService {
         agendados.clear();
         preso.clear();
         precisos.clear();
+        miraDesde.clear();
+        miraAberta.clear();
         for (int i = 0; i < 4; i++) joyApertado[i] = false;
         joyCorrendo = joyDevagar = false;
         dedoJoy = dedoVista = dedoSeta = 0;
@@ -233,7 +237,12 @@ public class MapeadorService extends AccessibilityService {
         Point t = tela();
         float x = b.x * t.x, y = b.y * t.y;
         cancelar(b);
-        if (b.precisao != 100 && !b.tipo.equals("alternar") && !precisos.contains(b)) precisos.add(b);
+        if (b.tipo.equals("mira")) {
+            miraDesde.put(b, SystemClock.uptimeMillis());
+            trocarMira(b);
+        } else if (b.precisao != 100 && !b.tipo.equals("alternar") && !precisos.contains(b)) {
+            precisos.add(b);
+        }
 
         // motor básico não sabe segurar o dedo: vira um toque longo
         if (!motorTurbo() && (b.tipo.equals("segurar") || b.tipo.equals("alternar")
@@ -300,6 +309,10 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private void largar(Mapa.Botao b) {
+        if (b.tipo.equals("mira")) {
+            largarMira(b);
+            return;
+        }
         if (!b.tipo.equals("alternar")) precisos.remove(b);
         if (b.tipo.equals("turbo") || b.tipo.equals("segurar") || b.tipo.equals("habilidade")) cancelar(b);
         if (b.tipo.equals("segurar") || b.tipo.equals("habilidade")) {
@@ -309,6 +322,31 @@ public class MapeadorService extends AccessibilityService {
             Point t = tela();
             tocar(b.x * t.x, b.y * t.y, b.duracao);
         }
+    }
+
+    // cada toque no botão abre ou fecha a mira: a sensibilidade reduzida acompanha
+    private void trocarMira(Mapa.Botao b) {
+        if (miraAberta.remove(b)) {
+            precisos.remove(b);
+        } else {
+            miraAberta.add(b);
+            if (b.precisao != 100) precisos.add(b);
+        }
+    }
+
+    // Segurou: toca de novo para fechar. Clique rápido: a mira continua aberta.
+    private void largarMira(Mapa.Botao b) {
+        Long desde = miraDesde.remove(b);
+        if (desde == null) return;
+        long passou = SystemClock.uptimeMillis() - desde;
+        if (passou < b.tempoMira) return;
+        trocarMira(b);
+        Point t = tela();
+        // o jogo precisa ver dois toques separados
+        long espera = Math.max(0, b.atraso + Math.max(16, b.duracao) + 50 - passou);
+        Runnable fechar = () -> tocar(b.x * t.x, b.y * t.y, b.duracao);
+        if (espera == 0) fechar.run();
+        else handler.postDelayed(fechar, espera);
     }
 
     // Clique rápido num botão de segurar: o dedo fica o mínimo para o jogo enxergar o toque.
@@ -361,7 +399,7 @@ public class MapeadorService extends AccessibilityService {
         }
         Point t = tela();
         float cx = mapa.joyX * t.x, cy = mapa.joyY * t.y;
-        float raio = dp(mapa.joyRaio);
+        float raio = dp(Math.max(10, mapa.joyRaio + mapa.joyExtra));
         if (joyDevagar) raio *= mapa.joyForcaAndar / 100f;
         else if (joyCorrendo) raio *= mapa.joyForcaCorrer / 100f;
         float n = (float) Math.hypot(dx, dy);
