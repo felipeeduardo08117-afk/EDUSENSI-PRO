@@ -170,7 +170,10 @@ public class MapeadorService extends AccessibilityService {
                 || k == KeyEvent.KEYCODE_VOLUME_DOWN || k == KeyEvent.KEYCODE_POWER) return false;
 
         if (overlay.esperandoTecla()) {
-            if (baixo && e.getRepeatCount() == 0) overlay.teclaEscolhida(k);
+            if (baixo && e.getRepeatCount() == 0) {
+                if (k == KeyEvent.KEYCODE_ESCAPE) overlay.cancelarEscolha();
+                else overlay.teclaEscolhida(k);
+            }
             return true;
         }
         if (k == KeyEvent.KEYCODE_F1) {
