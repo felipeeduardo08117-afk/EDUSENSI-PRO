@@ -312,7 +312,7 @@ final class MapeadorOverlay {
         if (captura == null || capturando || !querCaptura() || !captura.hasWindowFocus()) return;
         captura.requestFocus();
         captura.requestPointerCapture();
-        if (Build.VERSION.SDK_INT >= 30) captura.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER | InputDevice.SOURCE_CLASS_TRACKBALL);
+        if (Build.VERSION.SDK_INT >= 30) captura.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_TRACKBALL);
         capturando = true;
     }
 
@@ -389,27 +389,14 @@ final class MapeadorOverlay {
             }
             return;
         }
-        // Movimento CRU do mouse (AXIS_RELATIVE): o getX() da captura passa pela
-        // velocidade/aceleracao do ponteiro do Android, que muda conforme a
-        // rapidez do movimento -- e isso destroi a sensibilidade (ora acelera,
-        // ora nao). O eixo relativo e o delta puro do sensor, igual ao que os
-        // mapeadores leem no evento cru. Soma tambem o historico agrupado.
+        // soma também os movimentos agrupados pelo Android (sem isso a mira "perde" movimento)
         float dx = 0, dy = 0;
         for (int i = 0; i < e.getHistorySize(); i++) {
-            dx += e.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_X, i);
-            dy += e.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, i);
+            dx += e.getHistoricalX(i);
+            dy += e.getHistoricalY(i);
         }
-        dx += e.getAxisValue(MotionEvent.AXIS_RELATIVE_X);
-        dy += e.getAxisValue(MotionEvent.AXIS_RELATIVE_Y);
-        if (dx == 0 && dy == 0) {
-            // aparelho sem eixo relativo: cai no delta da captura
-            for (int i = 0; i < e.getHistorySize(); i++) {
-                dx += e.getHistoricalX(i);
-                dy += e.getHistoricalY(i);
-            }
-            dx += e.getX();
-            dy += e.getY();
-        }
+        dx += e.getX();
+        dy += e.getY();
         if (dx == 0 && dy == 0) return;
         if (s.mira()) {
             s.mouseMovido(dx, dy);
@@ -1334,7 +1321,7 @@ final class MapeadorOverlay {
         }
         if (t.equals("segurar")) {
             linha(l, chave("Mouse arrasta este botão", b.segueMira, () -> b.segueMira = !b.segueMira));
-            nota(l, "Desligado, quem gira a tela é o dedo da vista, junto com este botão. Ligado, o mouse arrasta este botão e ele gira a tela atirando.");
+            nota(l, "Desligado, a vista nunca é afetada por este botão. Ligado, o dedo da vista sai enquanto você segura.");
         }
         if (t.equals("deslizar")) {
             String[] dir = {"Cima", "Baixo", "Esquerda", "Direita"};
