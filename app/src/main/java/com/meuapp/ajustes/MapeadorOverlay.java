@@ -740,7 +740,7 @@ final class MapeadorOverlay {
         barra.setBackground(Estilo.fundo(c, 0xF20C0912, 30, Estilo.ROXO));
         arrastavel(barra);
         pintarBarra();
-        barraPar = parametros(dp(48 + 4 * 78 + 118), dp(66), BASE);
+        barraPar = parametros(dp(20 + 44 + 4 * 72 + 8 + 100), dp(66), BASE);
         android.graphics.Point t = s.tela();
         barraPar.width = Math.min(barraPar.width, t.x - dp(8));
         barraX = Math.max(0, Math.min(t.x - barraPar.width,
@@ -759,14 +759,16 @@ final class MapeadorOverlay {
         TextView alca = Estilo.texto(c, "✥", 24, Estilo.LILAS, true);
         alca.setGravity(Gravity.CENTER);
         arrastavel(alca);
-        barra.addView(alca, new LinearLayout.LayoutParams(dp(48), -1));
+        barra.addView(alca, new LinearLayout.LayoutParams(dp(44), -1));
         icone("mapeador", "Teclas", "hud".equals(secao), () -> escolher("hud"));
         icone("mouse", "Mouse", "mouse".equals(secao), () -> escolher("mouse"));
         icone("ajustes", "Ajustes", "ajustes".equals(secao), () -> escolher("ajustes"));
         icone("casa", "Início", false, this::irParaOApp);
         TextView ok = Estilo.botao(c, "✓ Jogar", true, () -> abrirMenu(false));
-        ok.setTextSize(14);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
+        ok.setTextSize(13);
+        ok.setSingleLine(true);
+        ok.setPadding(dp(4), dp(11), dp(4), dp(11));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(100), -2);
         p.gravity = Gravity.CENTER_VERTICAL;
         p.setMargins(dp(8), 0, 0, 0);
         barra.addView(ok, p);
@@ -784,7 +786,7 @@ final class MapeadorOverlay {
         rotulo.setGravity(Gravity.CENTER);
         b.addView(rotulo, new LinearLayout.LayoutParams(-1, -2));
         b.setOnClickListener(v -> acao.run());
-        barra.addView(b, new LinearLayout.LayoutParams(0, -1, 1.5f));
+        barra.addView(b, new LinearLayout.LayoutParams(dp(72), -1));
     }
 
     private void irParaOApp() {
@@ -1219,6 +1221,9 @@ final class MapeadorOverlay {
     private void paginaVista(LinearLayout l) {
         Mapa m = s.mapa;
         linha(l, chave("Vista (o mouse gira a câmera)", m.vistaLigada, () -> m.vistaLigada = !m.vistaLigada));
+        linha(l, chave("Vista infinita (não reinicia na borda)", s.prefs.getBoolean("vista_infinita", true),
+                () -> s.prefs.edit().putBoolean("vista_infinita",
+                        !s.prefs.getBoolean("vista_infinita", true)).apply()));
         linha(l, botaoSuspender(),
                 chave("Só enquanto segura", s.prefs.getBoolean("suspender_segurando", false),
                         () -> s.prefs.edit().putBoolean("suspender_segurando",
@@ -1393,18 +1398,6 @@ final class MapeadorOverlay {
                     s.prefs.edit().putInt("fps_tamanho", v).apply();
                     contador();
                 }, 8, 30, 1, 0, "");
-        nota(l, "Motor de toque: Turbo aceita vários dedos. Básico só faz um toque por vez.");
-        String[] motores = {"Automático", "Turbo (Shizuku)", "Básico"};
-        View[] bs = new View[3];
-        for (int i = 0; i < 3; i++) {
-            final int n = i;
-            bs[i] = botao(motores[i], s.prefs.getInt("motor", 0) == n, () -> {
-                s.soltarTudo();
-                s.prefs.edit().putInt("motor", n).apply();
-                preencher();
-            });
-        }
-        linha(l, bs);
         linha(l, chave("Mouse no mapeador", s.prefs.getBoolean("mouse_ligado", true), () -> {
                     s.prefs.edit().putBoolean("mouse_ligado", !s.prefs.getBoolean("mouse_ligado", true)).apply();
                     atualizarCaptura();
