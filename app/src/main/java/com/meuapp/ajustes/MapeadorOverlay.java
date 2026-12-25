@@ -24,6 +24,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.IntConsumer;
 
 // Tudo que aparece por cima do jogo: botões, seta, ícone flutuante e menu de edição.
@@ -44,11 +48,16 @@ final class MapeadorOverlay {
     private TextView tituloPainel;
     private WindowManager.LayoutParams camadaPar, setaPar, capturaPar, iconePar, barraPar, painelPar;
 
-    private boolean menuAberto = false, hudEscondido = false, painelEmbaixo = false;
+    private boolean menuAberto = false, hudEscondido = false;
+    private int barraX, barraY;              // onde o menu está (dá para arrastar)
+    // cada botão vira uma janelinha só enquanto é editado: o resto da tela continua sendo do jogo
+    private final Map<Object, FrameLayout> soltas = new HashMap<>();
     private boolean capturando = false;
     private String secao = null;             // "hud", "mouse", "ajustes" ou nenhuma (só a barra)
     private String subHud = "botoes";
     private Mapa.Botao selecionado;          // botão aberto no editor
+    private Object ultimoToque;              // para reconhecer dois toques no mesmo botão
+    private long ultimoToqueHora;
     private IntConsumer esperando;           // espera a próxima tecla
     private String esperandoTitulo;
     private float setaX, setaY;
@@ -405,32 +414,37 @@ final class MapeadorOverlay {
     // ---------- botões desenhados sobre o jogo ----------
     private void desenhar() {
         camada.removeAllViews();
-        camada.setBackgroundColor(arrastando() ? 0x44000000 : 0);
         int w = camada.getWidth(), h = camada.getHeight();
         if (w == 0 || h == 0) return;
         Mapa m = s.mapa;
+        Set<Object> usadas = new HashSet<>();
+        boolean nova = false;
         if (m.joyLigado) {
-            posicionar(new Analogico(), m.joyX, m.joyY, dp(m.joyRaio) * 2 + dp(16), 75, (x, y) -> {
-                m.joyX = x;
-                m.joyY = y;
-            }, () -> abrirHud("andar"));
+            nova |= posicionar("joy", usadas, new Analogico(), m.joyX, m.joyY,
+                    dp(Math.max(m.joyRaio, arrastando() ? m.joyRaio + m.joyExtra : 0)) * 2 + dp(16), 75,
+                    (x, y) -> {
+                        m.joyX = x;
+                        m.joyY = y;
+                    }, () -> doisToques("joy", null, "andar"));
         }
         if (m.vistaLigada) {
-            posicionar(bolha("VISTA", false), m.vistaX, m.vistaY, dp(58), 45, (x, y) -> {
+            nova |= posicionar("vista", usadas, bolha("VISTA", false), m.vistaX, m.vistaY, dp(58), 45, (x, y) -> {
                 m.vistaX = x;
                 m.vistaY = y;
-            }, () -> abrirHud("vista"));
+            }, () -> doisToques("vista", null, "vista"));
         }
         for (Mapa.Botao b : m.botoes) {
             String t = b.nome.isEmpty() ? Mapa.nomeTecla(b.tecla) : b.nome;
-            posicionar(bolha(t, b == selecionado), b.x, b.y, dp(b.tamanho), b.alfa, (x, y) -> {
+            nova |= posicionar(b, usadas, bolha(t, b == selecionado), b.x, b.y, dp(b.tamanho), b.alfa, (x, y) -> {
                 b.x = x;
                 b.y = y;
-            }, () -> {
-                selecionado = b;
-                abrirHud("editar");
-            });
+            }, () -> doisToques(b, b, "editar"));
         }
+        // tira as janelinhas que não existem mais
+        for (Object k : new HashSet<>(soltas.keySet())) {
+            if (!usadas.contains(k)) tirar(soltas.remove(k));
+        }
+        if (nova) menuNaFrente();
     }
 
     // Analógico: círculo, cruz no centro e uma bolinha em cada ponta (tudo anda junto)
@@ -444,7 +458,19 @@ final class MapeadorOverlay {
         @Override
         protected void onDraw(Canvas canvas) {
             Mapa m = s.mapa;
-            float meio = getWidth() / 2f, r = meio - dp(8);
+            float meio = getWidth() / 2f, r = dp(m.joyRaio);
+            // círculo pontilhado: até onde o toque vai
+            if (arrastando() && m.joyExtra != 0) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(2));
+                p.setColor(Estilo.CIANO);
+                float alcance = Math.max(dp(10), dp(m.joyRaio + m.joyExtra));
+                for (int i = 0; i < 36; i += 2) {
+                    double a1 = Math.PI * i / 18, a2 = Math.PI * (i + 1) / 18;
+                    canvas.drawLine(meio + (float) Math.cos(a1) * alcance, meio + (float) Math.sin(a1) * alcance,
+                            meio + (float) Math.cos(a2) * alcance, meio + (float) Math.sin(a2) * alcance, p);
+                }
+            }
             p.setStyle(Paint.Style.FILL);
             p.setColor(0x55000000);
             canvas.drawCircle(meio, meio, r, p);
@@ -489,32 +515,48 @@ final class MapeadorOverlay {
         void nova(float x, float y);
     }
 
-    private void posicionar(View v, float fx, float fy, int tam, int alfa, Posicao mover, Runnable tocar) {
-        v.setAlpha(arrastando() ? 1f : alfa / 100f);
-        camada.addView(v, new FrameLayout.LayoutParams(tam, tam));
-        v.setX(fx * camada.getWidth() - tam / 2f);
-        v.setY(fy * camada.getHeight() - tam / 2f);
-        if (!arrastando()) return;
+    // Devolve true quando precisou criar uma janela nova
+    private boolean posicionar(Object chave, Set<Object> usadas, View v, float fx, float fy, int tam, int alfa,
+                               Posicao mover, Runnable tocar) {
+        int x = Math.round(fx * camada.getWidth() - tam / 2f), y = Math.round(fy * camada.getHeight() - tam / 2f);
+        if (!arrastando()) {
+            v.setAlpha(alfa / 100f);
+            camada.addView(v, new FrameLayout.LayoutParams(tam, tam));
+            v.setX(x);
+            v.setY(y);
+            return false;
+        }
+        usadas.add(chave);
+        FrameLayout janela = soltas.get(chave);
+        boolean nova = janela == null;
+        if (nova) janela = new FrameLayout(c);
+        janela.removeAllViews();
+        janela.addView(v, new FrameLayout.LayoutParams(tam, tam));
+        final WindowManager.LayoutParams p = parametros(tam, tam, BASE);
+        p.x = x;
+        p.y = y;
+        final FrameLayout alvo = janela;
         final float[] ini = new float[4];
         final boolean[] andou = new boolean[1];
-        v.setOnTouchListener((view, e) -> {
+        janela.setOnTouchListener((view, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) {
                 ini[0] = e.getRawX();
                 ini[1] = e.getRawY();
-                ini[2] = view.getX();
-                ini[3] = view.getY();
+                ini[2] = p.x;
+                ini[3] = p.y;
                 andou[0] = false;
             } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
                 float dx = e.getRawX() - ini[0], dy = e.getRawY() - ini[1];
                 if (Math.abs(dx) + Math.abs(dy) > dp(5)) andou[0] = true;
                 if (andou[0]) {
-                    view.setX(ini[2] + dx);
-                    view.setY(ini[3] + dy);
+                    p.x = Math.round(ini[2] + dx);
+                    p.y = Math.round(ini[3] + dy);
+                    atualizar(alvo, p);
                 }
             } else if (e.getAction() == MotionEvent.ACTION_UP) {
                 if (andou[0]) {
-                    mover.nova(limite((view.getX() + tam / 2f) / camada.getWidth()),
-                            limite((view.getY() + tam / 2f) / camada.getHeight()));
+                    mover.nova(limite((p.x + tam / 2f) / camada.getWidth()),
+                            limite((p.y + tam / 2f) / camada.getHeight()));
                     s.salvar();
                 } else {
                     camada.post(tocar);
@@ -522,6 +564,13 @@ final class MapeadorOverlay {
             }
             return true;
         });
+        if (nova) {
+            soltas.put(chave, janela);
+            wm.addView(janela, p);
+        } else {
+            atualizar(janela, p);
+        }
+        return nova;
     }
 
     private float limite(float v) {
@@ -537,7 +586,6 @@ final class MapeadorOverlay {
         secao = null;
         selecionado = null;
         esperando = null;
-        atualizarCamada();
         desenhar();
         if (abrir) {
             criarBarra();
@@ -546,11 +594,6 @@ final class MapeadorOverlay {
             fecharJanelas();
         }
         atualizarCaptura();
-    }
-
-    private void atualizarCamada() {
-        camadaPar.flags = BASE | (arrastando() ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-        atualizar(camada, camadaPar);
     }
 
     private void tirar(View v) {
@@ -562,6 +605,8 @@ final class MapeadorOverlay {
     }
 
     private void fecharJanelas() {
+        for (FrameLayout j : soltas.values()) tirar(j);
+        soltas.clear();
         tirar(barra);
         tirar(painel);
         barra = null;
@@ -575,23 +620,81 @@ final class MapeadorOverlay {
         wm.addView(seta, setaPar);
     }
 
+    // janelinhas novas nascem por cima: traz o menu e a seta de volta para a frente
+    private void menuNaFrente() {
+        if (barra == null) return;
+        tirar(barra);
+        wm.addView(barra, barraPar);
+        if (painel != null && painel.getParent() != null) {
+            tirar(painel);
+            wm.addView(painel, painelPar);
+        }
+        setaNaFrente();
+    }
+
+    // Arrastar a barra ou o título do painel move o menu inteiro
+    private void arrastavel(View v) {
+        final float[] ini = new float[4];
+        v.setOnTouchListener((view, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                ini[0] = e.getRawX();
+                ini[1] = e.getRawY();
+                ini[2] = barraX;
+                ini[3] = barraY;
+            } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                barraX = Math.round(ini[2] + e.getRawX() - ini[0]);
+                barraY = Math.round(ini[3] + e.getRawY() - ini[1]);
+                posicionarMenu();
+            } else if (e.getAction() == MotionEvent.ACTION_UP) {
+                s.prefs.edit().putInt("menu_x", barraX).putInt("menu_y", barraY).apply();
+            }
+            return true;
+        });
+    }
+
+    private void posicionarMenu() {
+        android.graphics.Point t = s.tela();
+        barraX = Math.max(0, Math.min(t.x - barraPar.width, barraX));
+        barraY = Math.max(0, Math.min(t.y - barraPar.height, barraY));
+        barraPar.x = barraX;
+        barraPar.y = barraY;
+        atualizar(barra, barraPar);
+        if (painel == null) return;
+        // o painel fica embaixo da barra; se não couber, vai para cima dela
+        int y = barraY + barraPar.height + dp(4);
+        if (y + painelPar.height > t.y) y = barraY - painelPar.height - dp(4);
+        painelPar.y = Math.max(0, y);
+        painelPar.x = Math.max(0, Math.min(t.x - painelPar.width, barraX + (barraPar.width - painelPar.width) / 2));
+        atualizar(painel, painelPar);
+    }
+
     private void criarBarra() {
         tirar(barra);
         barra = new LinearLayout(c);
         barra.setPadding(dp(8), dp(4), dp(8), dp(4));
-        barra.setBackground(Estilo.fundo(c, 0xF20C0912, 26, Estilo.ROXO));
+        barra.setBackground(Estilo.fundo(c, 0xF20C0912, 24, Estilo.ROXO));
+        TextView alca = Estilo.texto(c, "✥", 20, Estilo.LILAS, true);
+        alca.setGravity(Gravity.CENTER);
+        arrastavel(alca);
+        barra.addView(alca, new LinearLayout.LayoutParams(dp(40), -1));
+        arrastavel(barra);
         icone("mapeador", "Teclas", "hud".equals(secao), () -> escolher("hud"));
         icone("mouse", "Mouse", "mouse".equals(secao), () -> escolher("mouse"));
         icone("ajustes", "Ajustes", "ajustes".equals(secao), () -> escolher("ajustes"));
         icone("casa", "Início", false, this::irParaOApp);
         TextView ok = Estilo.botao(c, "✓ Jogar", true, () -> abrirMenu(false));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(84), -2);
+        ok.setTextSize(12);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(78), -2);
         p.gravity = Gravity.CENTER_VERTICAL;
         p.setMargins(dp(6), 0, 0, 0);
         barra.addView(ok, p);
-        barraPar = parametros(dp(4 * 66 + 106), dp(58), BASE);
-        barraPar.x = (s.tela().x - barraPar.width) / 2;
-        barraPar.y = dp(6);
+        barraPar = parametros(dp(40 + 4 * 58 + 100), dp(50), BASE);
+        android.graphics.Point t = s.tela();
+        barraX = Math.max(0, Math.min(t.x - barraPar.width,
+                s.prefs.getInt("menu_x", (t.x - barraPar.width) / 2)));
+        barraY = Math.max(0, Math.min(t.y - barraPar.height, s.prefs.getInt("menu_y", dp(6))));
+        barraPar.x = barraX;
+        barraPar.y = barraY;
         wm.addView(barra, barraPar);
         setaNaFrente();
     }
@@ -601,13 +704,17 @@ final class MapeadorOverlay {
         b.setOrientation(LinearLayout.VERTICAL);
         b.setGravity(Gravity.CENTER);
         if (marcado) b.setBackground(Estilo.degrade(c, 18));
-        b.addView(new Estilo.Icone(c, desenho), new LinearLayout.LayoutParams(dp(24), dp(24)));
-        b.addView(Estilo.texto(c, nome, 10, Estilo.TEXTO, true));
+        LinearLayout.LayoutParams pi = new LinearLayout.LayoutParams(dp(20), dp(20));
+        pi.gravity = Gravity.CENTER_HORIZONTAL;
+        b.addView(new Estilo.Icone(c, desenho), pi);
+        TextView rotulo = Estilo.texto(c, nome, 9, Estilo.TEXTO, true);
+        rotulo.setGravity(Gravity.CENTER);
+        b.addView(rotulo, new LinearLayout.LayoutParams(-1, -2));
         b.setOnClickListener(v -> {
             Estilo.animar(v);
             acao.run();
         });
-        barra.addView(b, new LinearLayout.LayoutParams(dp(66), -1));
+        barra.addView(b, new LinearLayout.LayoutParams(dp(58), -1));
     }
 
     private void irParaOApp() {
@@ -627,13 +734,28 @@ final class MapeadorOverlay {
         selecionado = null;
         esperando = null;
         if ("editar".equals(subHud)) subHud = "botoes";
-        atualizarCamada();
-        desenhar();
         tirar(painel);
         painel = null;
         rolagem = null;
+        desenhar();
         criarBarra();
         if (secao != null) criarPainel();
+    }
+
+    // um toque marca o botão; dois toques abrem os ajustes dele
+    private void doisToques(Object chave, Mapa.Botao b, String sub) {
+        long agora = android.os.SystemClock.uptimeMillis();
+        boolean duplo = chave.equals(ultimoToque) && agora - ultimoToqueHora < 450;
+        ultimoToque = duplo ? null : chave;
+        ultimoToqueHora = agora;
+        if (esperando != null) return;
+        if (b != null) selecionado = b;
+        if (duplo) {
+            abrirHud(sub);
+        } else {
+            desenhar();
+            if ("editar".equals(subHud)) preencher();
+        }
     }
 
     private void abrirHud(String sub) {
@@ -651,13 +773,11 @@ final class MapeadorOverlay {
 
         LinearLayout topo = new LinearLayout(c);
         topo.setGravity(Gravity.CENTER_VERTICAL);
-        tituloPainel = Estilo.texto(c, "", 15, Estilo.LILAS, true);
+        tituloPainel = Estilo.texto(c, "", 13, Estilo.LILAS, true);
         topo.addView(tituloPainel, new LinearLayout.LayoutParams(0, -2, 1f));
-        topo.addView(Estilo.botao(c, "⇅ Mover", false, () -> {
-            painelEmbaixo = !painelEmbaixo;
-            posicionarPainel();
-            atualizar(painel, painelPar);
-        }), new LinearLayout.LayoutParams(dp(96), -2));
+        topo.addView(Estilo.texto(c, "✥ arraste aqui", 10, Estilo.SUB, false));
+        topo.setPadding(dp(2), dp(3), dp(2), dp(5));
+        arrastavel(topo);
         painel.addView(topo);
 
         rolagem = new ScrollView(c);
@@ -670,16 +790,10 @@ final class MapeadorOverlay {
         boolean deitado = t.x > t.y;
         painelPar = parametros(deitado ? Math.min(dp(600), t.x * 3 / 4) : t.x - dp(16),
                 deitado ? Math.min(dp(240), t.y * 3 / 5) : t.y / 2, BASE);
-        posicionarPainel();
         preencher();
         wm.addView(painel, painelPar);
+        posicionarMenu();
         setaNaFrente();
-    }
-
-    private void posicionarPainel() {
-        android.graphics.Point t = s.tela();
-        painelPar.x = (t.x - painelPar.width) / 2;
-        painelPar.y = painelEmbaixo ? t.y - painelPar.height - dp(8) : dp(70);
     }
 
     // Troca só o conteúdo do painel (a janela continua a mesma)
@@ -710,19 +824,22 @@ final class MapeadorOverlay {
         LinearLayout l = new LinearLayout(c);
         for (View v : vs) {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1f);
-            p.setMargins(dp(3), dp(3), dp(3), dp(3));
+            p.setMargins(dp(2), dp(2), dp(2), dp(2));
             l.addView(v, p);
         }
         pai.addView(l, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private TextView botao(String t, boolean marcado, Runnable acao) {
-        return Estilo.botao(c, t, marcado, acao);
+        TextView b = Estilo.botao(c, t, marcado, acao);
+        b.setTextSize(11);
+        b.setPadding(dp(6), dp(7), dp(6), dp(7));
+        return b;
     }
 
     private void nota(LinearLayout l, String t) {
-        TextView v = Estilo.texto(c, t, 12, Estilo.SUB, false);
-        v.setPadding(dp(4), dp(5), dp(4), dp(3));
+        TextView v = Estilo.texto(c, t, 10, Estilo.SUB, false);
+        v.setPadding(dp(3), dp(3), dp(3), dp(2));
         l.addView(v);
     }
 
@@ -764,8 +881,8 @@ final class MapeadorOverlay {
                        int min, int max, int de, int grande, String unidade) {
         LinearLayout linha = new LinearLayout(c);
         linha.setGravity(Gravity.CENTER_VERTICAL);
-        linha.addView(Estilo.texto(c, nome, 13, Estilo.TEXTO, false), new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView v = Estilo.texto(c, ler.valor() + unidade, 14, Estilo.LILAS, true);
+        linha.addView(Estilo.texto(c, nome, 11, Estilo.TEXTO, false), new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView v = Estilo.texto(c, ler.valor() + unidade, 12, Estilo.LILAS, true);
         v.setGravity(Gravity.CENTER);
         IntConsumer mudar = d -> {
             gravar.accept(Math.max(min, Math.min(max, ler.valor() + d)));
@@ -775,16 +892,16 @@ final class MapeadorOverlay {
         };
         int[] antes = grande > 0 ? new int[]{-grande, -de} : new int[]{-de};
         for (int d : antes) linha.addView(repetidor("−" + (grande > 0 ? -d : ""), () -> mudar.accept(d)), mini());
-        linha.addView(v, new LinearLayout.LayoutParams(dp(64), -2));
+        linha.addView(v, new LinearLayout.LayoutParams(dp(54), -2));
         int[] depois = grande > 0 ? new int[]{de, grande} : new int[]{de};
         for (int d : depois) linha.addView(repetidor("+" + (grande > 0 ? d : ""), () -> mudar.accept(d)), mini());
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.setMargins(dp(3), dp(3), dp(3), dp(3));
+        p.setMargins(dp(2), dp(2), dp(2), dp(2));
         l.addView(linha, p);
     }
 
     private LinearLayout.LayoutParams mini() {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(50), -2);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(42), -2);
         p.setMargins(dp(2), 0, dp(2), 0);
         return p;
     }
@@ -861,47 +978,40 @@ final class MapeadorOverlay {
         else paginaBotoes(l);
     }
 
-    private void novoBotao(String tipo, boolean atirar) {
-        Mapa.Botao b = new Mapa.Botao();
-        b.tipo = tipo;
-        // cada botão novo nasce um pouco ao lado do anterior
-        int n = s.mapa.botoes.size();
-        b.x = 0.40f + (n % 5) * 0.05f;
-        b.y = 0.70f + (n / 5 % 3) * 0.09f;
-        if (tipo.equals("habilidade")) b.distancia = 90;
-        s.mapa.botoes.add(b);
-        selecionado = b;
-        subHud = "editar";
-        if (atirar) {
-            b.segueMira = true;
-            b.tecla = Mapa.MOUSE_E;
-            s.salvar();
-            abrirHud("editar");
-        } else {
-            desenhar();
-            pedirTecla("Novo botão: escolha a tecla", k -> b.tecla = k);
-        }
+    // primeiro a tecla; o botão nasce no meio e os ajustes ficam nos dois toques
+    private void novoBotao() {
+        pedirTecla("Novo botão: aperte a tecla", k -> {
+            Mapa.Botao b = new Mapa.Botao();
+            b.tecla = k;
+            if (k == Mapa.MOUSE_E) {   // botão de atirar: clica, segura e mira
+                b.tipo = "segurar";
+                b.segueMira = true;
+            }
+            int n = s.mapa.botoes.size();
+            b.x = 0.40f + (n % 5) * 0.05f;
+            b.y = 0.70f + (n / 5 % 3) * 0.09f;
+            s.mapa.botoes.add(b);
+            selecionado = b;
+            aviso("Arraste até o lugar. Dois toques para ajustar.");
+        });
     }
 
     private void paginaBotoes(LinearLayout l) {
-        nota(l, "Adicione um botão e arraste até o lugar. Toque num botão da tela para editar.");
-        linha(l, botao("+ ATIRAR (clica, segura e mira)", true, () -> novoBotao("segurar", true)));
-        for (int i = 0; i < Mapa.TIPOS.length; i += 4) {
-            View[] bs = new View[4];
-            for (int j = 0; j < 4; j++) {
-                final String t = Mapa.TIPOS[i + j];
-                bs[j] = botao("+ " + Mapa.NOMES_TIPOS[i + j], false, () -> novoBotao(t, false));
-            }
-            linha(l, bs);
-        }
+        linha(l, botao("+ Adicionar botão", true, this::novoBotao));
+        nota(l, "1. Aperte a tecla (para atirar, toque em Esquerdo).\n2. Arraste o botão até o lugar.\n"
+                + "3. Toque 2 vezes nele para escolher toque, segurar, mira...");
     }
 
     private void paginaEditar(LinearLayout l, Mapa.Botao b) {
-        linha(l, botao("Tecla: " + Mapa.nomeTecla(b.tecla) + "  (trocar)", true,
-                () -> pedirTecla("Trocar a tecla", k -> b.tecla = k)));
-        for (int i = 0; i < Mapa.TIPOS.length; i += 4) {
-            View[] bs = new View[4];
-            for (int j = 0; j < 4; j++) {
+        linha(l, botao("‹ Voltar", false, () -> {
+                    selecionado = null;
+                    abrirHud("botoes");
+                }),
+                botao("Tecla: " + Mapa.nomeTecla(b.tecla) + "  (trocar)", true,
+                        () -> pedirTecla("Trocar a tecla", k -> b.tecla = k)));
+        for (int i = 0; i < Mapa.TIPOS.length; i += 3) {
+            View[] bs = new View[3];
+            for (int j = 0; j < 3; j++) {
                 final String t = Mapa.TIPOS[i + j];
                 bs[j] = botao(Mapa.NOMES_TIPOS[i + j], b.tipo.equals(t), () -> {
                     s.soltarTudo();
@@ -917,6 +1027,10 @@ final class MapeadorOverlay {
         }
         if (b.tipo.equals("segurar")) {
             linha(l, chave("Acompanha a mira (botão de atirar)", b.segueMira, () -> b.segueMira = !b.segueMira));
+        }
+        if (b.tipo.equals("mira")) {
+            passo(l, "Conta como segurar após", () -> b.tempoMira, v -> b.tempoMira = v, 0, 1000, 10, 50, " ms");
+            nota(l, "240 ms = 0,24 s. Com 0, sempre fecha ao soltar.");
         }
         ajusteFino(l, (dx, dy) -> {
             b.x = limite(b.x + dx / (float) camada.getWidth());
@@ -971,7 +1085,20 @@ final class MapeadorOverlay {
             m.joyX = limite(m.joyX + dx / (float) camada.getWidth());
             m.joyY = limite(m.joyY + dy / (float) camada.getHeight());
         });
-        passo(l, "Tamanho do círculo", () -> m.joyRaio, v -> m.joyRaio = v, 30, 160, 2, 0, "");
+        passo(l, "Tamanho do círculo", () -> m.joyRaio, v -> {
+            m.joyRaio = v;
+            preencher();
+        }, 30, 160, 2, 0, "");
+        passo(l, "Raio do toque", () -> Math.max(20, m.joyRaio + m.joyExtra),
+                v -> m.joyExtra = v - m.joyRaio, 20, 400, 2, 10, "");
+        nota(l, "O toque acompanha o tamanho. Mudando o raio do toque, o círculo continua igual "
+                + "(a linha pontilhada mostra até onde vai).");
+        linha(l, botao("Igualar o toque ao tamanho", m.joyExtra == 0, () -> {
+            m.joyExtra = 0;
+            s.salvar();
+            desenhar();
+            preencher();
+        }));
         String[] n = {"Frente", "Esquerda", "Trás", "Direita"};
         View[] t = new View[4];
         for (int i = 0; i < 4; i++) {
@@ -988,8 +1115,21 @@ final class MapeadorOverlay {
         passo(l, "Força ao andar", () -> m.joyForcaAndar, v -> m.joyForcaAndar = v, 20, 90, 5, 0, "%");
     }
 
+    private TextView botaoSuspender() {
+        return botao("Tecla para suspender (seta ⇄ mira): " + Mapa.nomeTecla(s.prefs.getInt("tecla_suspender",
+                        android.view.KeyEvent.KEYCODE_GRAVE)) + "  (trocar)", true,
+                () -> pedirTecla("Tecla que troca entre seta e mira", k -> {
+                    if (k == Mapa.MOUSE_E) aviso("O botão esquerdo é o clique da seta: escolha outro");
+                    else s.prefs.edit().putInt("tecla_suspender", k).apply();
+                }));
+    }
+
     private void paginaVista(LinearLayout l) {
         Mapa m = s.mapa;
+        linha(l, botaoSuspender(),
+                chave("Só enquanto segura", s.prefs.getBoolean("suspender_segurando", false),
+                        () -> s.prefs.edit().putBoolean("suspender_segurando",
+                                !s.prefs.getBoolean("suspender_segurando", false)).apply()));
         linha(l, chave("Vista (o mouse gira a câmera)", m.vistaLigada, () -> m.vistaLigada = !m.vistaLigada));
         if (!m.vistaLigada) return;
         nota(l, "Deixe o círculo VISTA numa área livre do lado direito. A seta reaparece em cima dele.");
@@ -1056,11 +1196,8 @@ final class MapeadorOverlay {
 
     // ---------- ícone do mouse ----------
     private void paginaMouse(LinearLayout l) {
-        linha(l, botao("Trocar seta/mira: " + Mapa.nomeTecla(s.prefs.getInt("tecla_suspender",
-                                android.view.KeyEvent.KEYCODE_GRAVE)), true,
-                        () -> pedirTecla("Tecla que troca entre seta e mira",
-                                k -> s.prefs.edit().putInt("tecla_suspender", k).apply())),
-                chave("Mira só enquanto segura", s.prefs.getBoolean("suspender_segurando", false),
+        linha(l, botaoSuspender(),
+                chave("Só enquanto segura", s.prefs.getBoolean("suspender_segurando", false),
                         () -> s.prefs.edit().putBoolean("suspender_segurando",
                                 !s.prefs.getBoolean("suspender_segurando", false)).apply()));
         passo(l, "Velocidade da seta", () -> s.prefs.getInt("seta_vel", 130),
