@@ -217,6 +217,86 @@ final class Estilo {
 
     // Fundo preto com faixas largas de luz em movimento.
     // Desenha só enquanto a tela está visível: parado, não gasta nada.
+    // Tela de abertura: céu roxo, estrelas subindo, anéis girando em volta do ícone e barra enchendo
+    static class Carregando extends View {
+        static final int DURACAO = 3400;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF r = new RectF();
+        private long inicio;
+
+        Carregando(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            if (inicio == 0) inicio = android.os.SystemClock.uptimeMillis();
+            long passou = android.os.SystemClock.uptimeMillis() - inicio;
+            float w = getWidth(), h = getHeight(), d = getResources().getDisplayMetrics().density;
+            float cx = w / 2f, cy = h / 2f - 55 * d, s = passou / 1000f;
+
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(new LinearGradient(0, 0, w, h, new int[]{0xFF05020A, 0xFF25104A, 0xFF07040F},
+                    null, Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, w, h, p);
+            p.setShader(null);
+            // luzes grandes que passeiam devagar
+            for (int i = 0; i < 3; i++) {
+                float lx = w * (0.2f + 0.3f * i) + (float) Math.sin(s * 0.9f + i * 2) * 40 * d;
+                float ly = h * (0.3f + 0.2f * (i % 2)) + (float) Math.cos(s * 0.7f + i) * 30 * d;
+                int cor = (i == 1 ? CIANO : ROXO) & 0x00FFFFFF;
+                for (int k = 6; k > 0; k--) {
+                    p.setColor(0x07000000 | cor);
+                    c.drawCircle(lx, ly, k * 24 * d, p);
+                }
+            }
+            // estrelas subindo
+            for (int i = 0; i < 46; i++) {
+                float x = (i * 137.5f % 100) / 100f * w;
+                float y = h - ((i * 61.8f % 100) / 100f * h + s * (18 + i % 5 * 11) * d) % h;
+                p.setColor(i % 4 == 0 ? 0xCC22D3EE : 0x88D8B4FE);
+                c.drawCircle(x, y, (1 + i % 3) * 0.8f * d, p);
+            }
+            // anéis em volta do ícone
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            int[] cores = {ROXO, CIANO, 0xFFC026D3};
+            for (int i = 0; i < 3; i++) {
+                float raio = (68 + i * 10) * d, giro = s * (150 - i * 40) * (i == 1 ? -1 : 1);
+                r.set(cx - raio, cy - raio, cx + raio, cy + raio);
+                p.setStrokeWidth((3 - i * 0.7f) * d);
+                p.setColor(cores[i]);
+                c.drawArc(r, giro, 100, false, p);
+                c.drawArc(r, giro + 180, 60, false, p);
+            }
+
+            float f = Math.min(1f, passou / (float) (DURACAO - 250));
+            f = f * f * (3 - 2 * f);
+            p.setStyle(Paint.Style.FILL);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setColor(TEXTO);
+            p.setTextSize(28 * d);
+            c.drawText("EduSense Pro", cx, cy + 122 * d, p);
+            float largura = 260 * d, x0 = cx - largura / 2, y0 = cy + 142 * d;
+            r.set(x0, y0, x0 + largura, y0 + 10 * d);
+            p.setColor(0x33FFFFFF);
+            c.drawRoundRect(r, 5 * d, 5 * d, p);
+            r.set(x0, y0, x0 + Math.max(10 * d, largura * f), y0 + 10 * d);
+            p.setShader(new LinearGradient(x0, 0, x0 + largura, 0, new int[]{0xFF7C3AED, 0xFFC026D3, 0xFF22D3EE},
+                    null, Shader.TileMode.CLAMP));
+            c.drawRoundRect(r, 5 * d, 5 * d, p);
+            p.setShader(null);
+            // brilho na ponta da barra
+            p.setColor(0x55FFFFFF);
+            c.drawCircle(x0 + largura * f, y0 + 5 * d, (7 + (float) Math.sin(s * 9) * 2) * d, p);
+            p.setColor(LILAS);
+            p.setTextSize(12 * d);
+            c.drawText("Carregando " + Math.round(f * 100) + "%", cx, y0 + 30 * d, p);
+            if (passou < DURACAO + 600) postInvalidateDelayed(16);
+        }
+    }
+
     static class Fundo extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float fase = 0;
