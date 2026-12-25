@@ -1240,7 +1240,6 @@ final class MapeadorOverlay {
             b.alfa = s.mapa.alfaGeral;
             if (k == Mapa.MOUSE_E) {   // botão de atirar: clica, segura e mira
                 b.tipo = "segurar";
-                b.segueMira = true;
             }
             int n = s.mapa.botoes.size();
             b.x = 0.40f + (n % 5) * 0.05f;
@@ -1321,7 +1320,8 @@ final class MapeadorOverlay {
             passo(l, "Conta como segurar após", () -> b.tempoMira, v -> b.tempoMira = v, 0, 1000, 10, 50, " ms");
         }
         if (t.equals("segurar")) {
-            linha(l, chave("Acompanha a mira (botão de atirar)", b.segueMira, () -> b.segueMira = !b.segueMira));
+            linha(l, chave("Mouse arrasta este botão", b.segueMira, () -> b.segueMira = !b.segueMira));
+            nota(l, "Desligado, a vista nunca é afetada por este botão. Ligado, o dedo da vista sai enquanto você segura.");
         }
         if (t.equals("deslizar")) {
             String[] dir = {"Cima", "Baixo", "Esquerda", "Direita"};
@@ -1425,17 +1425,6 @@ final class MapeadorOverlay {
         passo(l, "Sensibilidade X (para os lados)", () -> m.sensX, v -> m.sensX = v, 1, 1000, 1, 25, "");
         passo(l, "Sensibilidade Y (cima e baixo)", () -> m.sensY, v -> m.sensY = v, 1, 1000, 1, 25, "");
         nota(l, "300 é o padrão. 100 é bem lento, 1000 é bem rápido.");
-        nota(l, "Limite de giro rápido (ligue se a câmera disparar quando o mouse corre):");
-        String[] giros = {"Desligado", "Leve", "Médio", "Forte"};
-        View[] g = new View[4];
-        for (int i = 0; i < 4; i++) {
-            final int n = i;
-            g[i] = botao(giros[i], s.prefs.getInt("giro_limite", 0) == n, () -> {
-                s.prefs.edit().putInt("giro_limite", n).apply();
-                preencher();
-            });
-        }
-        linha(l, g);
         linha(l, chave("Inverter cima e baixo", m.inverterY, () -> m.inverterY = !m.inverterY));
         ajusteFino(l, (dx, dy) -> {
             m.vistaX = limite(m.vistaX + dx / (float) camada.getWidth());
