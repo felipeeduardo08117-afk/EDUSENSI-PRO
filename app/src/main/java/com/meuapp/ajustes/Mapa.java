@@ -23,7 +23,7 @@ final class Mapa {
 
     static final String[] TIPOS = {"toque", "segurar", "mira", "alternar", "turbo", "duplo",
             "soltar", "deslizar", "habilidade"};
-    static final String[] NOMES_TIPOS = {"Toque", "Segurar", "Mira (abre/fecha)", "Liga/Desliga", "Macro (repete)",
+    static final String[] NOMES_TIPOS = {"Toque", "Segurar", "Mirar e soltar", "Liga/Desliga", "Toque repetido",
             "Toque duplo", "Ao soltar", "Deslizar", "Habilidade"};
     static final String[] AJUDA_TIPOS = {
             "Um toque quando você aperta a tecla.",
