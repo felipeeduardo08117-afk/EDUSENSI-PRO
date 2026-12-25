@@ -94,7 +94,22 @@ public class InjetorToque {
 
         boolean evento = false;
 
-        // 1) dedo que entrou na lista desce primeiro (POINTER_DOWN com o índice dele)
+        // 1) primeiro o dedo que saiu da lista é levantado (o jogo nunca vê o velho e o novo juntos)
+        //    (de trás para frente, para os índices não se perderem)
+        for (int i = n - 1; i >= 0; i--) {
+            if (indice(nIds, novo, ids[i]) < 0) {
+                evento = true;
+                if (n == 1) {
+                    enviar(ACAO_UP);
+                    n = 0;
+                } else {
+                    enviar(ACAO_POINTER_UP | (i << 8));
+                    remover(i);
+                }
+            }
+        }
+
+        // 2) depois, o dedo que entrou na lista desce (POINTER_DOWN com o índice dele)
         for (int i = 0; i < novo; i++) {
             if (indice(ids, n, nIds[i]) < 0 && n < MAX) {
                 ids[n] = nIds[i];
@@ -107,20 +122,6 @@ public class InjetorToque {
                     enviar(ACAO_DOWN);
                 } else {
                     enviar(ACAO_POINTER_DOWN | ((n - 1) << 8));
-                }
-            }
-        }
-
-        // 2) dedo que saiu da lista é levantado (de trás para frente, para os índices não se perderem)
-        for (int i = n - 1; i >= 0; i--) {
-            if (indice(nIds, novo, ids[i]) < 0) {
-                evento = true;
-                if (n == 1) {
-                    enviar(ACAO_UP);
-                    n = 0;
-                } else {
-                    enviar(ACAO_POINTER_UP | (i << 8));
-                    remover(i);
                 }
             }
         }
