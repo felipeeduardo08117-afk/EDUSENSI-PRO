@@ -65,6 +65,15 @@ public class MapeadorService extends AccessibilityService {
     private final ArrayList<Mapa.Botao> precisos = new ArrayList<>();
     private final HashMap<Mapa.Botao, Long> miraDesde = new HashMap<>();   // quando a tecla desceu
     private final ArrayList<Mapa.Botao> miraAberta = new ArrayList<>();
+    private final HashMap<Mapa.Botao, Long> apertadoEm = new HashMap<>();
+    private final HashMap<Mapa.Botao, Runnable> soltando = new HashMap<>();   // soltura à espera do delay
+    private final HashMap<Mapa.Botao, Integer> ultimoDedo = new HashMap<>();
+
+    // limite de envios do mouse por segundo (Hz); o movimento é somado, nada se perde
+    private float pendX, pendY;
+    private long ultimoEnvio;
+    private boolean envioMarcado;
+    private final Runnable despejar = this::despejarMouse;
     private final boolean[] joyApertado = new boolean[4];
     private boolean joyCorrendo, joyDevagar;
     private int dedoJoy = 0, dedoVista = 0, dedoSeta = 0;
@@ -141,6 +150,50 @@ public class MapeadorService extends AccessibilityService {
         mapa = Mapa.carregar(prefs, pacote, novo);
     }
 
+    // lista de perfis do jogo atual
+    List<Integer> perfis() {
+        List<Integer> l = new ArrayList<>();
+        String salvos = prefs.getString("perfis_" + pacote, "");
+        for (String n : salvos.split(",")) {
+            if (n.length() > 0) l.add(Integer.parseInt(n));
+        }
+        if (l.isEmpty()) {
+            for (int i = 1; i <= 3; i++) {
+                if (i == slot || prefs.getString("mapa_" + pacote + "_" + i, null) != null) l.add(i);
+            }
+            if (!l.contains(slot)) l.add(slot);
+            gravarPerfis(l);
+        }
+        return l;
+    }
+
+    private void gravarPerfis(List<Integer> l) {
+        StringBuilder s = new StringBuilder();
+        for (int n : l) s.append(n).append(',');
+        prefs.edit().putString("perfis_" + pacote, s.toString()).apply();
+    }
+
+    // cria um perfil vazio e já passa a usar
+    void criarPerfil() {
+        salvar();
+        List<Integer> l = perfis();
+        int novo = 1;
+        for (int n : l) novo = Math.max(novo, n + 1);
+        l.add(novo);
+        gravarPerfis(l);
+        prefs.edit().remove("mapa_" + pacote + "_" + novo).apply();
+        trocarPerfil(novo);
+    }
+
+    void apagarPerfil(int n) {
+        List<Integer> l = perfis();
+        l.remove(Integer.valueOf(n));
+        prefs.edit().remove("mapa_" + pacote + "_" + n).apply();
+        if (l.isEmpty()) l.add(1);
+        gravarPerfis(l);
+        if (slot == n) trocarPerfil(l.get(0));
+    }
+
     void salvar() {
         if (pacote != null) mapa.salvar(prefs, pacote, slot);
     }
@@ -153,6 +206,11 @@ public class MapeadorService extends AccessibilityService {
         precisos.clear();
         miraDesde.clear();
         miraAberta.clear();
+        for (Runnable r : soltando.values()) handler.removeCallbacks(r);
+        soltando.clear();
+        apertadoEm.clear();
+        ultimoDedo.clear();
+        limparMouse();
         for (int i = 0; i < 4; i++) joyApertado[i] = false;
         joyCorrendo = joyDevagar = false;
         dedoJoy = dedoVista = dedoSeta = 0;
@@ -231,6 +289,7 @@ public class MapeadorService extends AccessibilityService {
             precisos.remove(b);
         }
         mira = on;
+        limparMouse();
         quadro();
         if (overlay != null) overlay.modoMira(on);
     }
@@ -239,7 +298,9 @@ public class MapeadorService extends AccessibilityService {
     private void apertar(Mapa.Botao b) {
         Point t = tela();
         float x = b.x * t.x, y = b.y * t.y;
-        cancelar(b);
+        // só os tipos que "seguram" cancelam o anterior: toques rápidos com delay não se perdem
+        if (b.tipo.equals("segurar") || b.tipo.equals("habilidade") || b.tipo.equals("turbo")) cancelar(b);
+        apertadoEm.put(b, SystemClock.uptimeMillis());
         if (b.tipo.equals("mira")) {
             miraDesde.put(b, SystemClock.uptimeMillis());
             trocarMira(b);
@@ -260,7 +321,15 @@ public class MapeadorService extends AccessibilityService {
             case "habilidade":
                 acao = () -> {
                     soltar(preso.remove(b));
-                    preso.put(b, descer(x, y, 0));
+                    // o toque anterior deste botão ainda está na tela: levanta antes
+                    Integer antes = ultimoDedo.get(b);
+                    if (antes != null && dedos.containsKey(antes)) {
+                        soltar(antes);
+                        quadro();
+                    }
+                    int novo = descer(x, y, 0);
+                    preso.put(b, novo);
+                    ultimoDedo.put(b, novo);
                     if (b.segueMira || b.tipo.equals("habilidade")) {
                         // enquanto este dedo segue o mouse, o dedo da vista sai da tela
                         soltar(dedoVista);
@@ -293,8 +362,9 @@ public class MapeadorService extends AccessibilityService {
                 break;
             case "duplo":
                 acao = () -> {
-                    tocar(x, y, 35);
-                    handler.postDelayed(() -> tocar(x, y, 35), 90);
+                    int dur = Math.max(35, b.duracao);
+                    tocar(x, y, dur);
+                    handler.postDelayed(() -> tocar(x, y, dur), dur + b.intervalo);
                 };
                 break;
             case "deslizar":
@@ -317,13 +387,28 @@ public class MapeadorService extends AccessibilityService {
             return;
         }
         if (!b.tipo.equals("alternar")) precisos.remove(b);
-        if (b.tipo.equals("turbo") || b.tipo.equals("segurar") || b.tipo.equals("habilidade")) cancelar(b);
+        if (b.tipo.equals("turbo")) cancelar(b);
         if (b.tipo.equals("segurar") || b.tipo.equals("habilidade")) {
-            soltarComMinimo(preso.remove(b), b.duracao);
-            quadro();
+            Runnable soltura = () -> {
+                soltando.remove(b);
+                agendados.remove(b);
+                soltarComMinimo(preso.remove(b), b.duracao);
+                quadro();
+            };
+            // soltou antes do delay acabar: o toque ainda acontece, e solta logo depois
+            Long desde = apertadoEm.get(b);
+            long falta = desde == null ? 0 : b.atraso - (SystemClock.uptimeMillis() - desde);
+            if (falta > 0) {
+                soltando.put(b, soltura);
+                handler.postDelayed(soltura, falta + 1);
+            } else {
+                soltura.run();
+            }
         } else if (b.tipo.equals("soltar")) {
             Point t = tela();
-            tocar(b.x * t.x, b.y * t.y, b.duracao);
+            Runnable toque = () -> tocar(b.x * t.x, b.y * t.y, b.duracao);
+            if (b.atraso <= 0) toque.run();
+            else handler.postDelayed(toque, b.atraso);
         }
     }
 
@@ -358,7 +443,7 @@ public class MapeadorService extends AccessibilityService {
         if (id == null) return;
         Dedo d = dedos.get(id);
         if (d == null) return;
-        long fim = d.inicio + Math.max(30, minimo);
+        long fim = d.inicio + Math.max(50, minimo);
         if (SystemClock.uptimeMillis() >= fim) d.solto = true;
         else d.fim = fim;
     }
@@ -366,6 +451,8 @@ public class MapeadorService extends AccessibilityService {
     private void cancelar(Mapa.Botao b) {
         Runnable r = agendados.remove(b);
         if (r != null) handler.removeCallbacks(r);
+        Runnable s = soltando.remove(b);
+        if (s != null) handler.removeCallbacks(s);
     }
 
     // ---------- analógico ----------
@@ -420,6 +507,38 @@ public class MapeadorService extends AccessibilityService {
     // Movimento do mouse no modo mira
     void mouseMovido(float dx, float dy) {
         if (!mira || overlay == null || overlay.hudEscondido() || overlay.editando()) return;
+        int hz = prefs.getInt("mouse_hz", 0);
+        if (hz <= 0) {
+            moverVista(dx, dy);
+            return;
+        }
+        pendX += dx;
+        pendY += dy;
+        long intervalo = 1_000_000_000L / hz, passou = System.nanoTime() - ultimoEnvio;
+        if (passou >= intervalo) {
+            despejarMouse();
+        } else if (!envioMarcado) {
+            envioMarcado = true;
+            handler.postDelayed(despejar, Math.max(1, (intervalo - passou + 999_999) / 1_000_000));
+        }
+    }
+
+    private void despejarMouse() {
+        handler.removeCallbacks(despejar);
+        envioMarcado = false;
+        float dx = pendX, dy = pendY;
+        pendX = pendY = 0;
+        ultimoEnvio = System.nanoTime();
+        if ((dx != 0 || dy != 0) && mira && overlay != null) moverVista(dx, dy);
+    }
+
+    private void limparMouse() {
+        handler.removeCallbacks(despejar);
+        envioMarcado = false;
+        pendX = pendY = 0;
+    }
+
+    private void moverVista(float dx, float dy) {
         float kx = mapa.sensX / 500f, ky = mapa.sensY / 500f * (mapa.inverterY ? -1 : 1);
         for (Mapa.Botao b : precisos) {
             kx *= b.precisao / 100f;
@@ -537,7 +656,7 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private void tocar(float x, float y, long duracao) {
-        duracao = Math.max(16, duracao);
+        duracao = Math.max(30, duracao);
         if (!motorTurbo()) {
             gesto(x, y, x, y, duracao);
             return;
