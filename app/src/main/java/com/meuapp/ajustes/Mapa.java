@@ -7,8 +7,12 @@ import android.view.KeyEvent;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.DataFormatException;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
 
 // Um perfil do mapeador (botões, analógico e vista) de um jogo.
 // As posições são guardadas em fração da tela (0 a 1): mudar a resolução ou o DPI não tira os botões do lugar.
@@ -19,7 +23,7 @@ final class Mapa {
 
     static final String[] TIPOS = {"toque", "segurar", "mira", "alternar", "turbo", "duplo",
             "soltar", "deslizar", "habilidade"};
-    static final String[] NOMES_TIPOS = {"Toque", "Segurar", "Mira (abre/fecha)", "Liga/Desliga", "Turbo",
+    static final String[] NOMES_TIPOS = {"Toque", "Segurar", "Mira (abre/fecha)", "Liga/Desliga", "Macro (repete)",
             "Toque duplo", "Ao soltar", "Deslizar", "Habilidade"};
     static final String[] AJUDA_TIPOS = {
             "Um toque quando você aperta a tecla.",
@@ -162,16 +166,40 @@ final class Mapa {
         p.edit().putString("mapa_" + pacote + "_" + slot, texto()).apply();
     }
 
-    // Código para copiar e compartilhar o perfil
+    // Código para copiar e compartilhar o perfil (compactado, para ficar curto)
     String codigo() {
-        return "ESP1:" + Base64.encodeToString(texto().getBytes(), Base64.NO_WRAP);
+        byte[] dados = texto().getBytes();
+        Deflater d = new Deflater(Deflater.BEST_COMPRESSION);
+        d.setInput(dados);
+        d.finish();
+        ByteArrayOutputStream saida = new ByteArrayOutputStream();
+        byte[] parte = new byte[1024];
+        while (!d.finished()) saida.write(parte, 0, d.deflate(parte));
+        d.end();
+        return "ESP2:" + Base64.encodeToString(saida.toByteArray(), Base64.NO_WRAP);
     }
 
     static Mapa doCodigo(String c) {
-        if (c == null || !c.trim().startsWith("ESP1:")) return null;
+        if (c == null) return null;
+        String t = c.trim().replaceAll("\\s", "");
+        if (!t.startsWith("ESP1:") && !t.startsWith("ESP2:")) return null;
         try {
-            return de(new String(Base64.decode(c.trim().substring(5), Base64.NO_WRAP)));
-        } catch (IllegalArgumentException erro) {
+            byte[] dados = Base64.decode(t.substring(5), Base64.NO_WRAP);
+            if (t.startsWith("ESP1:")) return de(new String(dados));
+            Inflater inf = new Inflater();
+            inf.setInput(dados);
+            ByteArrayOutputStream saida = new ByteArrayOutputStream();
+            byte[] parte = new byte[1024];
+            while (!inf.finished()) {
+                int n = inf.inflate(parte);
+                if (n == 0) break;                       // código cortado
+                saida.write(parte, 0, n);
+                if (saida.size() > 200000) break;
+            }
+            boolean inteiro = inf.finished();
+            inf.end();
+            return inteiro ? de(new String(saida.toByteArray())) : null;
+        } catch (IllegalArgumentException | DataFormatException erro) {
             return null;
         }
     }
