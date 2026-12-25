@@ -1,31 +1,24 @@
 package com.meuapp.ajustes;
 
 import android.app.Activity;
-import android.content.Context;
+import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Paint;
+import android.graphics.Point;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.util.DisplayMetrics;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -34,104 +27,78 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.lang.reflect.Method;
-import java.util.*;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
 import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
 
-    static final int ROXO = 0xFFFF1A1A;
-    static final int ROXO_ESCURO = 0xFFC80000;
-    static final int ROXO_CLARO = 0xFFFCA5A5;
-    static final int LILAS = 0xFFFECACA;
-    static final int TEXTO = 0xFFF5F3FF;
-    static final int SUB = 0xFFA99CC4;
-    static final int CARTAO = 0xE6121212;
-    static final int VERDE = 0xFF4ADE80;
-    static final int AMBAR = 0xFFFBBF24;
-
-    // Comandos rodam em fila, uma vez de cada vez, para não travar a tela
     private static final ExecutorService fila = Executors.newSingleThreadExecutor();
-    // Apps que nunca são fechados, suspensos ou reativados por aqui
+    private static final int PEDIDO_SETA = 7;
+
+    // Nunca são fechados nem suspensos por aqui
     private static final String[] PROTEGIDOS = {
             "com.meuapp.ajustes", "me.piebridge.brevent", "moe.shizuku.privileged.api",
-            // Sistema essencial: suspender estes trava o celular ou tira notificações
             "com.android.systemui", "com.android.settings", "com.android.phone",
             "com.android.server.telecom", "com.sec.android.app.launcher",
             "com.samsung.android.incallui", "com.google.android.gms", "com.android.inputmethod.latin",
             "com.sec.android.inputmethod", "com.samsung.android.honeyboard"};
 
-    // Apps padrão que aparecem na lista (Google e Samsung, nomes mais comuns)
-    private static final Set<String> APPS_PADRAO = new HashSet<>(Arrays.asList(
-            "com.google.android.apps.maps", "com.google.android.calculator",
-            "com.sec.android.app.popupcalculator", "com.samsung.android.calculator",
-            "com.sec.android.gallery3d", "com.google.android.apps.photos",
-            "com.sec.android.app.camera", "com.google.android.GoogleCamera",
-            "com.samsung.android.messaging", "com.google.android.apps.messaging",
-            "com.sec.android.app.clockpackage", "com.google.android.deskclock",
-            "com.samsung.android.calendar", "com.google.android.calendar",
-            "com.samsung.android.app.contacts", "com.google.android.contacts",
-            "com.sec.android.app.myfiles", "com.google.android.apps.nbu.files",
-            "com.sec.android.app.sbrowser", "com.android.chrome",
-            "com.google.android.youtube", "com.google.android.gm",
-            "com.android.vending", "com.sec.android.app.samsungapps",
-            "com.samsung.android.app.notes", "com.google.android.keep"));
+    private static final String[][] ABAS = {
+            {"jogos", "Jogos"}, {"tela", "Tela"}, {"desempenho", "Desempenho"},
+            {"mapeador", "Mapeador"}, {"limpeza", "Limpeza"}, {"ajustes", "Ajustes"}};
 
-    interface OnInt { void mudou(int v); }
-    interface OnBool { void mudou(boolean v); }
+    private static class App {
+        String pacote, nome;
+        Drawable icone;
+        boolean baixado;
+    }
 
     private SharedPreferences prefs;
     private final Handler ui = new Handler(Looper.getMainLooper());
-
-    private FrameLayout raiz, conteudo;
-    private FundoView fundo;
+    private Estilo.Fundo fundo;
     private View veu;
-    private TextView estado, terminal, ramTexto, contagemDpi, escolhaTexto;
-    private LinearLayout listaApps, confirmaDpi;
-    private String abaAtual = "tela";
-    private int segundosDpi;
-    private TextView larguraAtualTexto;
-    private String voltarDpi = "wm density reset";
-    private int resPx;
-    private final Map<String, String> nomesApps = new HashMap<>();
-    private final Map<String, Drawable> icones = new HashMap<>();
+    private TextView estado;
+    private LinearLayout pagina;
+    private ScrollView rolagem;
+    private String aba = "jogos";
+    private final List<App> apps = new ArrayList<>();
+    private final Set<String> escolhidos = new HashSet<>();
+    private final Set<String> rodando = new HashSet<>();
+    private boolean mostrarTodos = false;
+    private String ultimoResultado = "Nenhum comando ainda.";
+    private TextView larguraTexto;
 
-    // Atualiza a lista de apps rodando a cada 3 segundos, enquanto a aba Limpeza está aberta
-    private final Runnable atualizaAuto = new Runnable() {
+    // ---------- confirmação da largura ----------
+    private AlertDialog dialogoDpi;
+    private String voltarDpi;
+    private int segundos;
+    private final Runnable contagem = new Runnable() {
         @Override
         public void run() {
-            if ("limpeza".equals(abaAtual)) atualizarApps(false);
-            ui.postDelayed(this, 3000);
-        }
-    };
-
-    private final Map<String, LinearLayout> areas = new HashMap<>();
-    private final Map<String, List<View>> cartoes = new HashMap<>();
-    private final Map<String, View> paginas = new HashMap<>();
-    private final Map<String, LinearLayout> botoesMenu = new HashMap<>();
-    private final Map<String, TextView> textosMenu = new HashMap<>();
-    private final Map<String, ImageView> iconesMenu = new HashMap<>();
-    private final Map<String, Switch> opcoesDesempenho = new LinkedHashMap<>();
-    private final List<String> todosPacotes = new ArrayList<>();
-    private final Set<String> emUso = new HashSet<>();
-    private final Set<String> selecionados = new HashSet<>();
-
-    private final Runnable tickDpi = new Runnable() {
-        @Override
-        public void run() {
-            segundosDpi--;
-            if (contagemDpi != null) {
-                contagemDpi.setText("Volta sozinho em " + segundosDpi + " s se não confirmar.");
+            if (--segundos <= 0) {
+                desfazerLargura();
+                return;
             }
-            if (segundosDpi <= 0) reverterDpi();
-            else ui.postDelayed(this, 1000);
+            if (dialogoDpi != null) dialogoDpi.setMessage("Volta sozinho em " + segundos + " s.");
+            ui.postDelayed(this, 1000);
         }
     };
 
@@ -143,12 +110,33 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("config", MODE_PRIVATE);
-        resPx = prefs.getInt("res_px", 1080);
+        if (b != null) aba = b.getString("aba", "jogos");
+        lerApps();
         montarTela();
         Shizuku.addBinderReceivedListenerSticky(ligou);
         Shizuku.addBinderDeadListener(caiu);
         Shizuku.addRequestPermissionResultListener(resposta);
-        ui.postDelayed(atualizaAuto, 3000);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        b.putString("aba", aba);
+    }
+
+    // Fora da tela o app não faz nada: animação parada e nenhum relógio ligado
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (fundo != null) fundo.andar(prefs.getBoolean("fundo_animado", true));
+        atualizarStatus();
+        mostrar(aba);
+    }
+
+    @Override
+    protected void onPause() {
+        if (fundo != null) fundo.andar(false);
+        super.onPause();
     }
 
     @Override
@@ -156,1144 +144,221 @@ public class MainActivity extends Activity {
         Shizuku.removeBinderReceivedListener(ligou);
         Shizuku.removeBinderDeadListener(caiu);
         Shizuku.removeRequestPermissionResultListener(resposta);
-        if (fundo != null) fundo.removeCallbacks(fundo.passo);
-        ui.removeCallbacks(tickDpi);
-        ui.removeCallbacks(atualizaAuto);
+        if (dialogoDpi != null) desfazerLargura();
         super.onDestroy();
     }
 
-    // Girar o celular: o app remonta a tela para o novo formato (em pé ou deitado)
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
         montarTela();
+        fundo.andar(prefs.getBoolean("fundo_animado", true));
     }
 
     // ------------------------------------------------------------------
-    // Montagem da tela
+    // Estrutura: abas à esquerda (em pé e deitado)
     // ------------------------------------------------------------------
-
-    private void montarTela() {
-        if (fundo != null) fundo.removeCallbacks(fundo.passo);
-        areas.clear();
-        cartoes.clear();
-        paginas.clear();
-        botoesMenu.clear();
-        textosMenu.clear();
-        iconesMenu.clear();
-        opcoesDesempenho.clear();
-
-        raiz = new FrameLayout(this);
-        raiz.setBackgroundColor(0xFF000000);
-        fundo = new FundoView(this);
-        raiz.addView(fundo, new FrameLayout.LayoutParams(-1, -1));
-
-        LinearLayout linha = new LinearLayout(this);
-        linha.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout menu = montarMenu();
-        linha.addView(menu, new LinearLayout.LayoutParams(dp(paisagem() ? 200 : 108), -1));
-        conteudo = new FrameLayout(this);
-        linha.addView(conteudo, new LinearLayout.LayoutParams(0, -1, 1f));
-        raiz.addView(linha, new FrameLayout.LayoutParams(-1, -1));
-
-        paginaTela();
-        paginaDesempenho();
-        paginaLimpeza();
-        reorganizar();
-
-        veu = montarVeu();
-        raiz.addView(veu, new FrameLayout.LayoutParams(-1, -1));
-        setContentView(raiz);
-        selecionarAba(abaAtual);
-        atualizarStatus();
-    }
-
-    private LinearLayout montarMenu() {
-        LinearLayout m = new LinearLayout(this);
-        m.setOrientation(LinearLayout.VERTICAL);
-        m.setGravity(Gravity.CENTER_HORIZONTAL);
-        m.setPadding(dp(6), dp(16), dp(6), dp(16));
-        m.setBackgroundColor(0xE0000000);
-
-        TextView logo = texto("E", 22, true, Color.WHITE);
-        logo.setGravity(Gravity.CENTER);
-        logo.setBackground(fundoBotao(ROXO_ESCURO));
-        LinearLayout.LayoutParams lpLogo = new LinearLayout.LayoutParams(dp(46), dp(46));
-        lpLogo.gravity = Gravity.CENTER_HORIZONTAL;
-        m.addView(logo, lpLogo);
-
-        TextView marca = texto("EDUSENSI", 11, true, TEXTO);
-        marca.setGravity(Gravity.CENTER);
-        m.addView(marca);
-        TextView pro = texto("PRO", 9, true, LILAS);
-        pro.setGravity(Gravity.CENTER);
-        m.addView(pro);
-
-        // Indicador do Shizuku logo abaixo da marca, bem visível
-        estado = texto("● Shizuku\nnão conectado", 13, true, AMBAR);
-        estado.setGravity(Gravity.CENTER);
-        estado.setLineSpacing(0, 1.1f);
-        estado.setPadding(dp(8), dp(12), dp(8), dp(12));
-        estado.setBackground(fundoArred(0x22FBBF24, 16, 0x66FBBF24));
-        estado.setOnClickListener(v -> {
-            animarToque(v);
-            pedirPermissao();
-        });
-        LinearLayout.LayoutParams lpEstado = new LinearLayout.LayoutParams(-1, -2);
-        lpEstado.setMargins(0, dp(14), 0, dp(6));
-        m.addView(estado, lpEstado);
-
-        addBotaoMenu(m, "tela", "Tela", R.drawable.ic_tela);
-        addBotaoMenu(m, "desempenho", "Desempenho", R.drawable.ic_desempenho);
-        addBotaoMenu(m, "limpeza", "Limpeza", R.drawable.ic_limpeza);
-
-        View espaco = new View(this);
-        m.addView(espaco, new LinearLayout.LayoutParams(1, 0, 1f));
-
-        return m;
-    }
-
-    private void addBotaoMenu(LinearLayout m, String chave, String nome, int icone) {
-        boolean pais = paisagem();
-        LinearLayout b = new LinearLayout(this);
-        b.setOrientation(pais ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(pais ? 14 : 2), dp(12), dp(pais ? 14 : 2), dp(12));
-        b.setClickable(true);
-        b.setOnClickListener(v -> {
-            animarToque(v);
-            selecionarAba(chave);
-        });
-
-        ImageView iv = new ImageView(this);
-        iv.setImageResource(icone);
-        int tam = dp(pais ? 22 : 24);
-        b.addView(iv, new LinearLayout.LayoutParams(tam, tam));
-
-        TextView t = texto(nome, pais ? 14 : 11, true, SUB);
-        t.setGravity(Gravity.CENTER);
-        t.setSingleLine(true);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
-        tp.setMargins(pais ? dp(12) : 0, pais ? 0 : dp(4), 0, 0);
-        b.addView(t, tp);
-
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
-        bp.setMargins(0, dp(8), 0, 0);
-        m.addView(b, bp);
-
-        botoesMenu.put(chave, b);
-        textosMenu.put(chave, t);
-        iconesMenu.put(chave, iv);
-    }
-
-    private void selecionarAba(String chave) {
-        abaAtual = chave;
-        for (Map.Entry<String, View> e : paginas.entrySet()) {
-            e.getValue().setVisibility(e.getKey().equals(chave) ? View.VISIBLE : View.GONE);
-        }
-        for (String k : botoesMenu.keySet()) {
-            boolean on = k.equals(chave);
-            botoesMenu.get(k).setBackground(on ? fundoBotao(ROXO_ESCURO) : null);
-            textosMenu.get(k).setTextColor(on ? Color.WHITE : SUB);
-            iconesMenu.get(k).setColorFilter(on ? Color.WHITE : SUB);
-        }
-        // O véu cobre as abas enquanto o Shizuku não estiver conectado
-        boolean ok = pronto();
-        if (veu != null) veu.setVisibility(ok ? View.GONE : View.VISIBLE);
-        if (ok && "limpeza".equals(chave)) atualizarApps(false);
-        if (ok) lerLargura();
-    }
-
-    private LinearLayout novaPagina(String chave, String titulo, String subtitulo) {
-        ScrollView sv = new ScrollView(this);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(18), dp(18), dp(18), dp(40));
-        col.addView(texto(titulo, 24, true, TEXTO));
-        TextView s = texto(subtitulo, 13, false, SUB);
-        s.setPadding(0, dp(4), 0, dp(14));
-        col.addView(s);
-        LinearLayout area = new LinearLayout(this);
-        col.addView(area, new LinearLayout.LayoutParams(-1, -2));
-        sv.addView(col);
-        conteudo.addView(sv, new FrameLayout.LayoutParams(-1, -1));
-        sv.setVisibility(View.GONE);
-        paginas.put(chave, sv);
-        areas.put(chave, area);
-        cartoes.put(chave, new ArrayList<>());
-        return area;
-    }
-
-    // Em pé: uma coluna. Deitado: duas colunas lado a lado.
-    private void reorganizar() {
-        boolean pais = paisagem();
-        int n = pais ? 2 : 1;
-        for (String k : areas.keySet()) {
-            LinearLayout area = areas.get(k);
-            area.removeAllViews();
-            area.setOrientation(pais ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-            List<LinearLayout> colunas = new ArrayList<>();
-            for (int i = 0; i < n; i++) {
-                LinearLayout c = new LinearLayout(this);
-                c.setOrientation(LinearLayout.VERTICAL);
-                // Em pé a coluna ocupa a largura toda; deitado divide em duas colunas iguais
-                LinearLayout.LayoutParams p = pais
-                        ? new LinearLayout.LayoutParams(0, -2, 1f)
-                        : new LinearLayout.LayoutParams(-1, -2);
-                if (pais) p.setMargins(i == 0 ? 0 : dp(8), 0, i == 0 ? dp(8) : 0, 0);
-                area.addView(c, p);
-                colunas.add(c);
-            }
-            List<View> lista = cartoes.get(k);
-            for (int i = 0; i < lista.size(); i++) {
-                View cartao = lista.get(i);
-                if (cartao.getParent() != null) ((ViewGroup) cartao.getParent()).removeView(cartao);
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-                p.setMargins(0, 0, 0, dp(14));
-                colunas.get(i % n).addView(cartao, p);
-            }
-        }
-    }
-
-    private View montarVeu() {
-        FrameLayout f = new FrameLayout(this);
-        f.setBackgroundColor(0xCC000000);
-        f.setClickable(true);
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setGravity(Gravity.CENTER_HORIZONTAL);
-        c.setPadding(dp(22), dp(24), dp(22), dp(22));
-        c.setBackground(fundoArred(0xF2141414, 26, 0x66FF3B3B));
-        c.addView(texto("Conecte o Shizuku", 18, true, TEXTO));
-        TextView t = texto("O Edusensi precisa do Shizuku conectado para abrir as abas.", 13, false, SUB);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(8), 0, dp(16));
-        c.addView(t);
-        c.addView(botao("Conectar ao Shizuku", ROXO_ESCURO, this::pedirPermissao),
-                new LinearLayout.LayoutParams(-1, -2));
-        f.addView(c, new FrameLayout.LayoutParams(dp(320), -2, Gravity.CENTER));
-        return f;
-    }
-
-    // ------------------------------------------------------------------
-    // Aba Tela
-    // ------------------------------------------------------------------
-
-    private void paginaTela() {
-        novaPagina("tela", "Tela", "Largura, taxa de atualização, toque e contador.");
-        final int[] dpiAlvo = {prefs.getInt("larg_dp", 411)};
-
-        LinearLayout sliderDpi = linhaSlider("Largura mínima (dp)", 320, 900, dpiAlvo[0], " dp",
-                v -> {
-                    dpiAlvo[0] = v;
-                    prefs.edit().putInt("larg_dp", v).apply();
-                });
-        larguraAtualTexto = sub("Agora: lendo...");
-
-        confirmaDpi = new LinearLayout(this);
-        confirmaDpi.setOrientation(LinearLayout.HORIZONTAL);
-        confirmaDpi.setGravity(Gravity.CENTER_VERTICAL);
-        confirmaDpi.setPadding(dp(12), dp(10), dp(12), dp(10));
-        confirmaDpi.setBackground(fundoArred(0x1AFBBF24, 16, 0x66FBBF24));
-        confirmaDpi.setVisibility(View.GONE);
-        contagemDpi = texto("", 12, false, AMBAR);
-        confirmaDpi.addView(contagemDpi, new LinearLayout.LayoutParams(0, -2, 1f));
-        confirmaDpi.addView(botao("Manter", ROXO_ESCURO, this::manterDpi), new LinearLayout.LayoutParams(-2, -2));
-
-        cartoes.get("tela").add(cartao("Largura mínima",
-                sub("Igual às Opções do desenvolvedor. Arraste e toque em Aplicar. Se não confirmar, volta sozinho em 10 s."),
-                sliderDpi,
-                larguraAtualTexto,
-                linhaBotoes(
-                        botao("Aplicar", ROXO_ESCURO, () -> aplicarLargura(dpiAlvo[0])),
-                        botao("Restaurar", 0x33FFFFFF, this::restaurarLargura)),
-                linhaBotoes(botao("Ver leitura da largura", 0x33FFFFFF, this::verLeituraLargura)),
-                confirmaDpi));
-        lerLargura();
-
-        // Taxa de atualização
-        float[] taxas = getWindowManager().getDefaultDisplay().getSupportedRefreshRates();
-        float maxTaxa = 60f;
-        boolean tem90 = false;
-        for (float t : taxas) {
-            if (t > maxTaxa) maxTaxa = t;
-            if (Math.abs(t - 90f) < 2f) tem90 = true;
-        }
-        final float maximo = maxTaxa;
-        final Button[] bTaxas = new Button[4];
-        bTaxas[0] = botao("60 Hz", 0x33FFFFFF, () -> escolherHz(bTaxas, 0, 60f, 60f, "60 Hz"));
-        bTaxas[1] = botao("90 Hz", 0x33FFFFFF, () -> escolherHz(bTaxas, 1, 90f, 90f, "90 Hz"));
-        bTaxas[1].setEnabled(tem90);
-        bTaxas[1].setAlpha(tem90 ? 1f : 0.35f);
-        bTaxas[2] = botao("120 Hz", 0x33FFFFFF, () -> escolherHz(bTaxas, 2, 120f, 60f, "120 Hz"));
-        bTaxas[3] = botao("Máximo", 0x33FFFFFF, () -> escolherHz(bTaxas, 3, maximo, maximo, "Máximo"));
-        pintarEscolha(bTaxas, prefs.getInt("hz_escolhido", -1));
-        cartoes.get("tela").add(cartao("Taxa de atualização",
-                linhaBotoes(bTaxas[0], bTaxas[1], bTaxas[2], bTaxas[3]),
-                sub(tem90
-                        ? "Máximo usa a maior taxa que o aparelho informa."
-                        : "90 Hz não aparece no seu aparelho. Máximo usa a maior taxa que ele informa.")));
-
-        // Toque e animações
-        Switch swAnim = novoSwitch(prefs.getBoolean("anim_off", false), v -> {
-            prefs.edit().putBoolean("anim_off", v).apply();
-            animacoes(v);
-        });
-        LinearLayout sAtraso = linhaSlider("Atraso do toque longo", 100, 600,
-                prefs.getInt("atraso", 300), " ms", v -> {
-                    prefs.edit().putInt("atraso", v).apply();
-                    rodar("settings put secure long_press_timeout " + v, null);
-                });
-        LinearLayout sPonteiro = linhaSlider("Velocidade do ponteiro", -7, 7,
-                prefs.getInt("ponteiro", 0), "", v -> {
-                    prefs.edit().putInt("ponteiro", v).apply();
-                    rodar("settings put system pointer_speed " + v, null);
-                });
-        cartoes.get("tela").add(cartao("Toque e animações",
-                linha("Remover animações", "Desliga as animações do sistema", swAnim),
-                sAtraso, sPonteiro));
-
-        // Contador de FPS e temperatura (estilo BlueStacks, preto e branco)
-        Switch swFps = novoSwitch(prefs.getBoolean("fps_on", true), v -> {
-            prefs.edit().putBoolean("fps_on", v).apply();
-            atualizarServico();
-        });
-        Switch swTemp = novoSwitch(prefs.getBoolean("temp_on", false), v -> {
-            prefs.edit().putBoolean("temp_on", v).apply();
-            atualizarServico();
-        });
-        LinearLayout sTam = linhaSlider("Tamanho do contador", 10, 24,
-                prefs.getInt("fps_tamanho", 16), "", v -> {
-                    prefs.edit().putInt("fps_tamanho", v).apply();
-                    atualizarServico();
-                });
-        TextView prev = texto("FPS 60   44°", 13, true, Color.WHITE);
-        prev.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        prev.setBackground(fundoArred(0xFF000000, 3, 0));
-        prev.setPadding(dp(6), dp(3), dp(6), dp(3));
-        LinearLayout blocoPrev = new LinearLayout(this);
-        blocoPrev.setPadding(0, dp(12), 0, 0);
-        blocoPrev.addView(prev);
-        cartoes.get("tela").add(cartao("Contador de FPS e temperatura",
-                sub("Estilo antigo do BlueStacks: preto e branco, no canto da tela."),
-                linha("Mostrar FPS", null, swFps),
-                linha("Mostrar temperatura", "Temperatura do aparelho", swTemp),
-                sTam, blocoPrev));
-    }
-
-    // Menor lado da tela em pixels (lido do wm size)
-    private int menorLadoPx(String s) {
-        Matcher m = Pattern.compile("Override size: (\\d+)x(\\d+)").matcher(s);
-        if (!m.find()) {
-            m = Pattern.compile("Physical size: (\\d+)x(\\d+)").matcher(s);
-            if (!m.find()) return 0;
-        }
-        return Math.min(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)));
-    }
-
-    // Densidade atual (Override se existir, senão a de fábrica)
-    private int densidadeAtual(String s) {
-        Matcher m = Pattern.compile("Override density: (\\d+)").matcher(s);
-        if (!m.find()) {
-            m = Pattern.compile("Physical density: (\\d+)").matcher(s);
-            if (!m.find()) return 0;
-        }
-        return Integer.parseInt(m.group(1));
-    }
-
-    // Largura mínima real que o sistema está usando (igual às Opções do desenvolvedor)
-    private int swAtual() {
-        Matcher m = Pattern.compile("sw(\\d+)dp").matcher(executar("am get-config"));
-        return m.find() ? Integer.parseInt(m.group(1)) : 0;
-    }
-
-    // Mostra a leitura bruta do sistema, para comparar com as Opções do desenvolvedor
-    private void verLeituraLargura() {
-        rodar("echo '--- am get-config:'; am get-config | grep -o 'sw[0-9]*dp'; echo '--- wm size:'; wm size; echo '--- wm density:'; wm density",
-                s -> new android.app.AlertDialog.Builder(this)
-                        .setTitle("Leitura da largura")
-                        .setMessage(s == null || s.trim().isEmpty() ? "Sem resposta do sistema." : s.trim())
-                        .setPositiveButton("OK", null)
-                        .show());
-    }
-
-    private void lerLargura() {
-        if (!pronto()) return;
-        fila.execute(() -> {
-            // Lê a largura que o sistema está usando (igual às Opções do desenvolvedor)
-            int sw = swAtual();
-            if (sw == 0) {
-                String s = executar("wm size; wm density");
-                int lado = menorLadoPx(s);
-                int d = densidadeAtual(s);
-                if (lado == 0 || d == 0) return;
-                sw = lado * 160 / d;
-            }
-            final int valor = sw;
-            ui.post(() -> {
-                if (larguraAtualTexto != null) larguraAtualTexto.setText("Agora: " + valor + " dp");
-            });
-        });
-    }
-
-    // Calcula a densidade para a largura pedida, confere o valor real e pede confirmação
-    private void aplicarLargura(int dp) {
-        if (!pronto()) {
-            aviso("Conecte o Shizuku primeiro");
-            return;
-        }
-        if (dp < 320 || dp > 900) {
-            aviso("Use um valor entre 320 e 900");
-            return;
-        }
-        fila.execute(() -> {
-            String s = executar("wm size; wm density");
-            int lado = menorLadoPx(s);
-            if (lado == 0) {
-                ui.post(() -> mostrarSaida(s));
-                return;
-            }
-            // Guarda o valor de fábrica da primeira mudança, para o Restaurar
-            String voltar = s.contains("Override density")
-                    ? "wm density " + densidadeAtual(s) : "wm density reset";
-            if (!prefs.contains("dpi_original")) {
-                prefs.edit().putString("dpi_original", voltar).apply();
-            }
-            int dens = lado * 160 / dp;
-            for (int t = 0; t < 4; t++) {
-                executar("wm density " + dens);
-                int sw = swAtual();
-                if (sw == 0 || sw == dp) break;
-                int novo = Math.round(dens * (float) sw / dp);
-                if (novo == dens) break;
-                dens = novo;
-            }
-            executar("wm density " + dens);
-            final int usado = dens;
-            ui.post(() -> {
-                mostrarSaida("Densidade usada: " + usado);
-                voltarDpi = voltar;
-                mostrarConfirmacaoDpi();
-                lerLargura();
-            });
-        });
-    }
-
-    private void mostrarConfirmacaoDpi() {
-        if (confirmaDpi != null) confirmaDpi.setVisibility(View.VISIBLE);
-        segundosDpi = 10;
-        if (contagemDpi != null) contagemDpi.setText("Volta sozinho em 10 s se não confirmar.");
-        ui.removeCallbacks(tickDpi);
-        ui.postDelayed(tickDpi, 1000);
-    }
-
-    private void manterDpi() {
-        ui.removeCallbacks(tickDpi);
-        if (confirmaDpi != null) confirmaDpi.setVisibility(View.GONE);
-        aviso("Largura mantida");
-    }
-
-    // Sem confirmação em 10 s (ou ao tocar em Voltar): volta à largura anterior
-    private void reverterDpi() {
-        ui.removeCallbacks(tickDpi);
-        rodar(voltarDpi, s -> {
-            if (confirmaDpi != null) confirmaDpi.setVisibility(View.GONE);
-            lerLargura();
-            aviso("Largura voltou ao normal");
-        });
-    }
-
-    // Volta à largura de fábrica guardada antes da primeira mudança
-    private void restaurarLargura() {
-        String original = prefs.getString("dpi_original", null);
-        if (original == null) {
-            aviso("O app ainda não mudou a largura");
-            return;
-        }
-        ui.removeCallbacks(tickDpi);
-        rodar(original, s -> {
-            prefs.edit().remove("dpi_original").apply();
-            if (confirmaDpi != null) confirmaDpi.setVisibility(View.GONE);
-            lerLargura();
-            aviso("Largura restaurada");
-        });
-    }
-
-    // Marca a taxa escolhida e aplica
-    private void escolherHz(Button[] bs, int i, float pico, float min, String nome) {
-        prefs.edit().putInt("hz_escolhido", i).apply();
-        pintarEscolha(bs, i);
-        // 0 = Padrão, 1 = Adaptável (90 e 120), 2 = Alto (Máximo): é o modo que a tela de configurações mostra
-        int modo = i == 0 ? 0 : (i == 3 ? 2 : 1);
-        aplicarHz(modo, pico, min, nome);
-    }
-
-    private void pintarEscolha(Button[] bs, int escolhido) {
-        for (int i = 0; i < bs.length; i++) {
-            if (bs[i] == null) continue;
-            boolean on = i == escolhido;
-            Drawable fundo = on ? fundoBotao(ROXO_ESCURO) : fundoArred(0x33FFFFFF, 16, 0x33FFFFFF);
-            bs[i].setBackground(new RippleDrawable(ColorStateList.valueOf(0x66FFFFFF), fundo, null));
-            bs[i].setTextColor(on ? Color.WHITE : LILAS);
-        }
-    }
-
-    // Antes de mudar, guarda a taxa que o celular tinha (para devolver ao fechar o app)
-    private void aplicarHz(int modo, float pico, float minimo, String nome) {
-        if (!pronto()) {
-            aviso("Conecte o Shizuku primeiro");
-            return;
-        }
-        String cmd = modo == 0
-                ? "settings put secure refresh_rate_mode 0; settings delete system peak_refresh_rate"
-                  + "; settings delete system min_refresh_rate"
-                : "settings put secure refresh_rate_mode " + modo
-                  + "; settings put system peak_refresh_rate " + pico
-                  + "; settings put system min_refresh_rate " + minimo;
-        fila.execute(() -> {
-            String saida = executar(cmd + "; echo modo: $(settings get secure refresh_rate_mode)");
-            ui.post(() -> {
-                mostrarSaida(saida);
-                aviso("Taxa: " + nome);
-            });
-        });
-    }
-
-
-    private void animacoes(boolean desligar) {
-        String n = desligar ? "0" : "1";
-        rodar("settings put global window_animation_scale " + n
-                + "; settings put global transition_animation_scale " + n
-                + "; settings put global animator_duration_scale " + n, null);
-    }
-
-    // Liga ou desliga o serviço do contador, conforme as duas opções
-    private void atualizarServico() {
-        Intent i = new Intent(this, FpsService.class);
-        boolean algum = prefs.getBoolean("fps_on", true) || prefs.getBoolean("temp_on", false);
-        if (!algum) {
-            stopService(i);
-            return;
-        }
-        if (!Settings.canDrawOverlays(this)) {
-            aviso("Permita 'Sobrepor a outros apps' para o contador");
-            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName())));
-            return;
-        }
-        startForegroundService(i);
-    }
-
-    // ------------------------------------------------------------------
-    // Aba Desempenho
-    // ------------------------------------------------------------------
-
-    private void paginaDesempenho() {
-        novaPagina("desempenho", "Desempenho", "Resolução do jogo e ajustes do sistema.");
-
-        // Booster: liga ou desliga todas as opções abaixo
-        Switch booster = novoSwitch(prefs.getBoolean("booster", false), v -> {
-            prefs.edit().putBoolean("booster", v).apply();
-            for (Map.Entry<String, Switch> e : opcoesDesempenho.entrySet()) {
-                e.getValue().setChecked(v);
-                prefs.edit().putBoolean(e.getKey(), v).apply();
-            }
-        });
-        LinearLayout cardBooster = cartao(null,
-                linha("Booster Desempenho",
-                        "Liga tudo marcado abaixo que ajuda o desempenho. Desliga e volta ao original.",
-                        booster));
-        cardBooster.setBackground(fundoArred(0x77FF3B3B, 22, ROXO));
-        cartoes.get("desempenho").add(cardBooster);
-
-        // Resolução do jogo: arrasto em pixels, com três opções
-        LinearLayout sRes = linhaSlider("Largura", 480, 1080, resPx, " px", v -> resPx = v);
-        Button mAplicar = botao("Aplicar no jogo", 0x33FFFFFF, null);
-        Button mAbrir = botao("Somente quando abrir o jogo", 0x33FFFFFF, null);
-        Button mOriginal = botao("Deixar original", 0x33FFFFFF, null);
-        Button[] modos = {mAplicar, mAbrir, mOriginal};
-        String[] chaves = {"aplicar", "abrir", "original"};
-        String modoAtual = prefs.getString("res_modo", "abrir");
-        for (int i = 0; i < modos.length; i++) {
-            final int idx = i;
-            modos[i].setOnClickListener(v -> {
-                prefs.edit().putString("res_modo", chaves[idx]).apply();
-                pintarModos(modos, chaves, chaves[idx]);
-            });
-        }
-        pintarModos(modos, chaves, modoAtual);
-
-        cartoes.get("desempenho").add(cartao("Resolução do jogo",
-                sub("Arraste para escolher a largura. Não usa porcentagem."),
-                sRes,
-                mAplicar, mAbrir, mOriginal,
-                linhaBotoes(botao("Salvar escolha", ROXO_ESCURO, this::salvarResolucao))));
-
-        // Opções do jogo
-        List<View> jogo = new ArrayList<>();
-        jogo.add(opcao("opt_prioridade", "Prioridade do jogo no processador",
-                "Dá mais tempo de processador ao jogo aberto"));
-        jogo.add(opcao("opt_fps_max", "Manter FPS máximo do aparelho",
-                "Tira o limite de FPS do jogo quando o Android permite"));
-        jogo.add(opcao("opt_driver", "Driver gráfico por jogo",
-                "Só tem efeito se o aparelho tiver driver de jogo instalado"));
-        jogo.add(opcao("opt_bateria", "Bateria sem restrição",
-                "Evita que o Android limite o jogo em segundo plano"));
-        cartoes.get("desempenho").add(cartao("Para o jogo", jogo.toArray(new View[0])));
-
-        // Opções do sistema
-        List<View> sistema = new ArrayList<>();
-        sistema.add(opcao("opt_modo_bat", "Modo desempenho da bateria",
-                "Desliga a economia de energia enquanto estiver ativo"));
-        sistema.add(opcao("opt_google", "Reduzir trabalho do Google em segundo plano",
-                "Pode atrasar notificações enquanto estiver ligado"));
-        sistema.add(opcao("opt_impedir", "Impedir o sistema de fechar o Edusensi",
-                "Mantém o contador e a suspensão funcionando com a tela apagada"));
-        sistema.add(opcao("opt_fab", "Fechar otimizador do fabricante ao abrir",
-                "Para o Game Booster/GOS, se estiver instalado"));
-        sistema.add(opcao("opt_espera", "Colocar outros apps em espera ao abrir o jogo",
-                "Usa a última lista de apps da aba Limpeza"));
-        cartoes.get("desempenho").add(cartao("Sistema", sistema.toArray(new View[0])));
-
-        cartoes.get("desempenho").add(linhaBotoes(botao("Restaurar tudo ao original agora", 0x33FFFFFF,
-                this::restaurarTudo)));
-    }
-
-    private LinearLayout opcao(String chave, String titulo, String dica) {
-        Switch s = novoSwitch(prefs.getBoolean(chave, false),
-                v -> prefs.edit().putBoolean(chave, v).apply());
-        opcoesDesempenho.put(chave, s);
-        return linha(titulo, dica, s);
-    }
-
-    private void pintarModos(Button[] bs, String[] chaves, String atual) {
-        for (int i = 0; i < bs.length; i++) {
-            boolean on = chaves[i].equals(atual);
-            bs[i].setBackground(fundoArred(on ? ROXO_ESCURO : 0x33FFFFFF, 16, 0x33FFFFFF));
-        }
-    }
-
-    private void salvarResolucao() {
-        String modo = prefs.getString("res_modo", "abrir");
-        prefs.edit().putInt("res_px", resPx).apply();
-        if (modo.equals("aplicar")) {
-            rodar("wm size " + resPx + "x" + alturaPara(resPx), s -> {
-                mostrarSaida(s);
-                aviso("Resolução aplicada: " + resPx + " px");
-            });
-        } else if (modo.equals("original")) {
-            rodar("wm size reset", s -> {
-                mostrarSaida(s);
-                aviso("Resolução voltou ao normal");
-            });
-        } else {
-            aviso("Salvo. Aplicar só ao abrir o jogo ainda não está ligado.");
-        }
-    }
-
-    private int alturaPara(int px) {
-        DisplayMetrics dm = new DisplayMetrics();
-        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-        int w = Math.min(dm.widthPixels, dm.heightPixels);
-        int h = Math.max(dm.widthPixels, dm.heightPixels);
-        return Math.round(px * (float) h / w);
-    }
-
-    private void restaurarTudo() {
-        for (Switch s : opcoesDesempenho.values()) s.setChecked(false);
-        prefs.edit().putBoolean("booster", false).putInt("res_px", 1080).apply();
-        resPx = 1080;
-        rodar("wm size reset; wm density reset; settings put global window_animation_scale 1; "
-                + "settings put global transition_animation_scale 1; "
-                + "settings put global animator_duration_scale 1", s -> {
-            mostrarSaida(s);
-            aviso("Tudo voltou ao original");
-        });
-    }
-
-    // ------------------------------------------------------------------
-    // Aba Limpeza (processos e apps ficam todos aqui)
-    // ------------------------------------------------------------------
-
-    private void paginaLimpeza() {
-        novaPagina("limpeza", "Limpeza", "Memória, apps em uso e apps suspensos. Tudo fica nesta aba.");
-
-        ramTexto = texto("Lendo a memória...", 16, true, TEXTO);
-        cartoes.get("limpeza").add(cartao("Memória RAM",
-                ramTexto,
-                sub("Fecha os apps que estão na memória e libera espaço para o jogo."),
-                linhaBotoes(botao("Limpar RAM", ROXO_ESCURO, () ->
-                        rodar("am kill-all", s -> {
-                            mostrarSaida(s);
-                            atualizarRam();
-                        })))));
-
-        cartoes.get("limpeza").add(cartao("Limpar cache",
-                sub("Apaga arquivos temporários dos apps. Não apaga login nem dados."),
-                linhaBotoes(botao("Limpar cache", ROXO_ESCURO, () ->
-                        rodar("pm trim-caches 999G", this::mostrarSaida)))));
-
-        cartoes.get("limpeza").add(cartao("Forçar parada",
-                sub("Fecha todos os apps de terceiros que estão abertos. O Edusensi e o Shizuku continuam abertos."),
-                linhaBotoes(botao("Forçar parada de todos", ROXO_ESCURO, this::forcarTodos))));
-
-        LinearLayout listaCard = new LinearLayout(this);
-        listaCard.setOrientation(LinearLayout.VERTICAL);
-        listaApps = listaCard;
-
-        escolhaTexto = texto("", 13, true, ROXO_CLARO);
-        escolhaTexto.setPadding(0, dp(4), 0, dp(6));
-
-        cartoes.get("limpeza").add(cartao("Escolher apps",
-                sub("Toque no app para marcar. Depois use os botões abaixo."),
-                escolhaTexto,
-                listaCard,
-                linhaBotoes(
-                        botao("Selecionar todos", 0x33FFFFFF, this::selecionarTodos),
-                        botao("Limpar escolha", 0x33FFFFFF, this::limparEscolha)),
-                linhaBotoes(botao("OK, suspender", ROXO_ESCURO, this::suspenderSelecionados)),
-                linhaBotoes(
-                        botao("Reativar", 0x33FFFFFF, this::reativarSelecionados),
-                        botao("Atualizar lista", 0x33FFFFFF, () -> atualizarApps(true)))));
-
-        terminal = texto("O resultado aparece aqui.", 12, false, SUB);
-        terminal.setTypeface(Typeface.MONOSPACE);
-        terminal.setTextColor(0xFFCFC6E2);
-        terminal.setBackground(fundoArred(0x99000000, 14, 0x22FFFFFF));
-        terminal.setPadding(dp(12), dp(12), dp(12), dp(12));
-        cartoes.get("limpeza").add(cartao("Resultado dos comandos", terminal));
-
-        renderApps();
-        atualizarRam();
-    }
-
-
-    private void atualizarRam() {
-        fila.execute(() -> {
-            String s = executar("cat /proc/meminfo");
-            long total = extrairKb(s, "MemTotal");
-            long livre = extrairKb(s, "MemAvailable");
-            ui.post(() -> {
-                if (ramTexto == null) return;
-                if (total <= 0) {
-                    ramTexto.setText("Não foi possível ler a memória");
-                    return;
-                }
-                double usadoGb = (total - livre) / 1048576.0;
-                double totalGb = total / 1048576.0;
-                ramTexto.setText(String.format("%.1f GB de %.1f GB em uso", usadoGb, totalGb));
-            });
-        });
-    }
-
-    private long extrairKb(String s, String chave) {
-        Matcher m = Pattern.compile(chave + ":\\s+(\\d+)").matcher(s);
-        return m.find() ? Long.parseLong(m.group(1)) : -1;
-    }
-
-    // Lê os apps rodando agora. A lista de apps instalados só é relida ao tocar em Atualizar.
-    private void atualizarApps(boolean manual) {
-        if (!pronto()) {
-            if (manual) aviso("Conecte o Shizuku primeiro");
-            return;
-        }
-        final boolean lerInstalados = manual || todosPacotes.isEmpty();
-        fila.execute(() -> {
-            List<String> pk = null;
-            if (lerInstalados) {
-                // Só apps que o usuário baixou + apps padrão conhecidos (sem apps do sistema)
-                Set<String> baixados = new HashSet<>();
-                for (String l : executar("pm list packages -3").split("\n")) {
-                    if (l.startsWith("package:")) baixados.add(l.substring(8).trim());
-                }
-                pk = new ArrayList<>();
-                for (String l : executar("pm list packages").split("\n")) {
-                    if (!l.startsWith("package:")) continue;
-                    String p = l.substring(8).trim();
-                    if (baixados.contains(p) || APPS_PADRAO.contains(p)) pk.add(p);
-                }
-            }
-            Set<String> rodando = new HashSet<>();
-            for (String l : executar("ps -A -o NAME").split("\n")) rodando.add(l.trim());
-            final List<String> instalados = pk;
-            ui.post(() -> {
-                boolean mudou = instalados != null;
-                if (instalados != null) {
-                    todosPacotes.clear();
-                    todosPacotes.addAll(instalados);
-                    Collections.sort(todosPacotes,
-                            (a, b) -> nomeDoApp(a).compareToIgnoreCase(nomeDoApp(b)));
-                }
-                Set<String> novo = new HashSet<>();
-                for (String p : todosPacotes) {
-                    for (String r : rodando) {
-                        if (r.equals(p) || r.startsWith(p + ":")) {
-                            novo.add(p);
-                            break;
-                        }
-                    }
-                }
-                if (!novo.equals(emUso)) mudou = true;
-                emUso.clear();
-                emUso.addAll(novo);
-                if (mudou) renderApps();
-                if (manual) aviso("Lista atualizada: " + todosPacotes.size() + " apps");
-            });
-        });
-    }
-
-    // Ícone do próprio app, guardado em cache para não ler de novo a cada atualização
-    private Drawable iconeDoApp(String pacote) {
-        if (icones.containsKey(pacote)) return icones.get(pacote);
-        Drawable d = null;
-        try {
-            d = getPackageManager().getApplicationIcon(pacote);
-        } catch (Exception e) {
-            d = null;
-        }
-        icones.put(pacote, d);
-        return d;
-    }
-
-    // Nome bonito do app (ex.: "WhatsApp") em vez do nome técnico
-    private String nomeDoApp(String pacote) {
-        String n = nomesApps.get(pacote);
-        if (n == null) {
-            try {
-                n = getPackageManager().getApplicationLabel(
-                        getPackageManager().getApplicationInfo(pacote, 0)).toString();
-            } catch (Exception e) {
-                n = pacote;
-            }
-            nomesApps.put(pacote, n);
-        }
-        return n;
-    }
-
-    private List<String> pacotesVisiveis() {
-        List<String> r = new ArrayList<>();
-        for (String p : todosPacotes) {
-            if (!ehProtegido(p)) r.add(p);
-        }
-        return r;
-    }
-
-    // Cada app é uma linha que se marca com um toque: roxo + ✓ quando escolhido
-    private void renderApps() {
-        if (listaApps == null) return;
-        listaApps.removeAllViews();
-        Set<String> suspensos = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
-        List<String> visiveis = pacotesVisiveis();
-        for (String pkg : visiveis) {
-            boolean marcado = selecionados.contains(pkg);
-            boolean susp = suspensos.contains(pkg);
-            boolean rodando = emUso.contains(pkg);
-            String situacao = susp ? "Suspenso" : (rodando ? "Rodando agora" : "Parado");
-            int corSituacao = susp ? AMBAR : (rodando ? VERDE : SUB);
-
-            LinearLayout linhaApp = new LinearLayout(this);
-            linhaApp.setOrientation(LinearLayout.HORIZONTAL);
-            linhaApp.setGravity(Gravity.CENTER_VERTICAL);
-            linhaApp.setPadding(dp(14), dp(12), dp(14), dp(12));
-            linhaApp.setBackground(fundoArred(marcado ? 0xAAC80000 : 0x14FFFFFF, 14,
-                    marcado ? ROXO : 0x22FFFFFF));
-            linhaApp.setClickable(true);
-            linhaApp.setOnClickListener(v -> {
-                animarToque(v);
-                if (selecionados.contains(pkg)) selecionados.remove(pkg);
-                else selecionados.add(pkg);
-                renderApps();
-            });
-
-            // A caixa e o ícone só mostram; quem recebe o toque é a linha inteira
-            CheckBox caixa = new CheckBox(this);
-            caixa.setChecked(marcado);
-            caixa.setClickable(false);
-            caixa.setFocusable(false);
-            caixa.setButtonTintList(ColorStateList.valueOf(ROXO));
-            linhaApp.addView(caixa, new LinearLayout.LayoutParams(-2, -2));
-
-            ImageView icone = new ImageView(this);
-            Drawable d = iconeDoApp(pkg);
-            if (d != null) icone.setImageDrawable(d);
-            LinearLayout.LayoutParams lpIcone = new LinearLayout.LayoutParams(dp(36), dp(36));
-            lpIcone.setMargins(dp(4), 0, dp(12), 0);
-            linhaApp.addView(icone, lpIcone);
-
-            LinearLayout textos = new LinearLayout(this);
-            textos.setOrientation(LinearLayout.VERTICAL);
-            textos.addView(texto(nomeDoApp(pkg), 15, true, TEXTO));
-            textos.addView(texto(situacao, 12, true, corSituacao));
-            linhaApp.addView(textos, new LinearLayout.LayoutParams(0, -2, 1f));
-
-
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.setMargins(0, 0, 0, dp(8));
-            listaApps.addView(linhaApp, lp);
-        }
-        if (visiveis.isEmpty()) {
-            listaApps.addView(texto("Nenhum app nesta lista.", 13, false, SUB));
-        }
-        int n = selecionados.size();
-        if (escolhaTexto != null) {
-            escolhaTexto.setText(n == 0 ? "Nenhum app escolhido" : n + " app(s) escolhido(s)");
-        }
-    }
-
-    private void selecionarTodos() {
-        List<String> vis = pacotesVisiveis();
-        boolean tudo = !vis.isEmpty() && selecionados.containsAll(vis);
-        if (tudo) selecionados.removeAll(vis);
-        else selecionados.addAll(vis);
-        renderApps();
-    }
-
-    private void limparEscolha() {
-        selecionados.clear();
-        renderApps();
-    }
-
-    private void suspenderSelecionados() {
-        List<String> alvo = new ArrayList<>();
-        for (String p : selecionados) {
-            if (!ehProtegido(p)) alvo.add(p);
-        }
-        if (alvo.isEmpty()) {
-            aviso("Selecione apps para suspender");
-            return;
-        }
-        rodar(comandos("pm suspend --user 0", alvo), s -> {
-            Set<String> susp = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
-            susp.addAll(alvo);
-            prefs.edit().putStringSet("susp_ativos", susp).apply();
-            mostrarSaida(s);
-            renderApps();
-        });
-    }
-
-    private void reativarSelecionados() {
-        List<String> alvo = new ArrayList<>();
-        for (String p : selecionados) {
-            if (!ehProtegido(p)) alvo.add(p);
-        }
-        if (alvo.isEmpty()) {
-            aviso("Selecione apps para reativar");
-            return;
-        }
-        rodar(comandos("pm unsuspend --user 0", alvo), s -> {
-            Set<String> susp = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
-            susp.removeAll(alvo);
-            prefs.edit().putStringSet("susp_ativos", susp).apply();
-            mostrarSaida(s);
-            renderApps();
-        });
-    }
-
-    private void forcarTodos() {
-        List<String> alvo = new ArrayList<>();
-        for (String p : todosPacotes) {
-            if (emUso.contains(p) && !ehProtegido(p)) alvo.add(p);
-        }
-        if (alvo.isEmpty()) {
-            aviso("Nenhum app de terceiros em uso");
-            return;
-        }
-        rodar(comandos("am force-stop", alvo), s -> {
-            mostrarSaida(s);
-            atualizarApps(false);
-        });
-    }
-
-    private String comandos(String modelo, Collection<String> pacotes) {
-        StringBuilder sb = new StringBuilder();
-        for (String p : pacotes) {
-            if (sb.length() > 0) sb.append("; ");
-            sb.append(modelo).append(' ').append(p);
-        }
-        return sb.toString();
-    }
-
-    private boolean ehProtegido(String p) {
-        for (String x : PROTEGIDOS) {
-            if (p.equals(x)) return true;
-        }
-        return false;
-    }
-
-    // ------------------------------------------------------------------
-    // Shizuku e comandos
-    // ------------------------------------------------------------------
-
-    private boolean pronto() {
-        try {
-            return Shizuku.pingBinder()
-                    && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private void pedirPermissao() {
-        try {
-            if (!Shizuku.pingBinder()) aviso("Abra o app Shizuku e toque em Iniciar");
-            else if (!pronto()) Shizuku.requestPermission(1);
-        } catch (Exception e) {
-            aviso("Shizuku indisponível");
-        }
-        atualizarStatus();
-    }
-
-    private void atualizarStatus() {
-        ui.post(() -> {
-            boolean ok = pronto();
-            if (ok) lerLargura();
-            if (veu != null) veu.setVisibility(ok ? View.GONE : View.VISIBLE);
-            if (estado != null) {
-                estado.setText(ok ? "● Shizuku\nconectado" : "● Shizuku\nnão conectado");
-                estado.setTextColor(ok ? VERDE : AMBAR);
-                estado.setBackground(ok
-                        ? fundoArred(0x2216A34A, 16, 0x6622C55E)
-                        : fundoArred(0x22FBBF24, 16, 0x66FBBF24));
-            }
-        });
-    }
-
-    private void rodar(String cmd, Consumer<String> depois) {
-        if (!pronto()) {
-            aviso("Conecte o Shizuku primeiro");
-            return;
-        }
-        fila.execute(() -> {
-            String saida = executar(cmd);
-            if (depois != null) ui.post(() -> depois.accept(saida));
-        });
-    }
-
-    private void mostrarSaida(String s) {
-        if (terminal == null) return;
-        terminal.setText(s == null || s.trim().isEmpty() ? "Comando executado." : s.trim());
-    }
-
-    private void aviso(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
-    }
-
-    // ------------------------------------------------------------------
-    // Peças da interface
-    // ------------------------------------------------------------------
-
     private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+        return Estilo.dp(this, v);
     }
 
-    private boolean paisagem() {
+    private boolean deitado() {
         return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
 
-    // Botão principal em degradê roxo; os demais, cinza translúcido
-    private Drawable fundoBotao(int cor) {
-        if (cor == ROXO_ESCURO || cor == ROXO) {
-            GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{0xFFFF1A1A, 0xFF8A0000});
-            g.setCornerRadius(dp(16));
-            g.setStroke(dp(1), 0x66FECACA);
-            return g;
+    private void montarTela() {
+        FrameLayout raiz = new FrameLayout(this);
+        fundo = new Estilo.Fundo(this);
+        raiz.addView(fundo, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout linha = new LinearLayout(this);
+        ScrollView lado = new ScrollView(this);
+        lado.setBackgroundColor(0xE6050308);
+        lado.addView(menu());
+        linha.addView(lado, new LinearLayout.LayoutParams(dp(deitado() ? 180 : 96), -1));
+        rolagem = new ScrollView(this);
+        pagina = new LinearLayout(this);
+        pagina.setOrientation(LinearLayout.VERTICAL);
+        pagina.setPadding(dp(14), dp(16), dp(14), dp(40));
+        rolagem.addView(pagina);
+        linha.addView(rolagem, new LinearLayout.LayoutParams(0, -1, 1f));
+        raiz.addView(linha);
+
+        FrameLayout v = new FrameLayout(this);
+        v.setBackgroundColor(0xE0000000);
+        v.setClickable(true);
+        LinearLayout caixa = vertical();
+        caixa.setPadding(dp(22), dp(22), dp(22), dp(22));
+        caixa.setBackground(Estilo.fundo(this, 0xFF120D1C, 24, Estilo.ROXO));
+        caixa.addView(Estilo.texto(this, "Conecte o Shizuku", 19, Estilo.TEXTO, true));
+        caixa.addView(nota("1. Abra o app Shizuku e toque em Iniciar.\n2. Volte aqui e toque no botão abaixo."));
+        caixa.addView(Estilo.botao(this, "Conectar ao Shizuku", true, this::pedirPermissao));
+        v.addView(caixa, new FrameLayout.LayoutParams(dp(300), -2, Gravity.CENTER));
+        veu = v;
+        raiz.addView(veu);
+        setContentView(raiz);
+        atualizarStatus();
+        mostrar(aba);
+    }
+
+    private final Map<String, LinearLayout> botoesMenu = new HashMap<>();
+
+    private LinearLayout menu() {
+        botoesMenu.clear();
+        LinearLayout m = vertical();
+        m.setPadding(dp(6), dp(14), dp(6), dp(14));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        m.addView(logo, new LinearLayout.LayoutParams(-1, dp(54)));
+        TextView nome = Estilo.texto(this, "EduSense", 14, Estilo.TEXTO, true);
+        nome.setGravity(Gravity.CENTER);
+        m.addView(nome);
+        TextView pro = Estilo.texto(this, "P R O", 10, Estilo.LILAS, true);
+        pro.setGravity(Gravity.CENTER);
+        m.addView(pro);
+
+        estado = Estilo.texto(this, "", 11, Estilo.AMBAR, true);
+        estado.setGravity(Gravity.CENTER);
+        estado.setPadding(dp(4), dp(8), dp(4), dp(8));
+        estado.setOnClickListener(x -> pedirPermissao());
+        m.addView(estado, margens(10));
+
+        for (int i = 0; i < ABAS.length; i++) {
+            final String chave = ABAS[i][0];
+            LinearLayout b = new LinearLayout(this);
+            b.setOrientation(deitado() ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+            b.setGravity(deitado() ? Gravity.CENTER_VERTICAL : Gravity.CENTER);
+            b.setPadding(dp(deitado() ? 14 : 2), dp(10), dp(2), dp(10));
+            b.addView(new Estilo.Icone(this, chave), new LinearLayout.LayoutParams(dp(26), dp(26)));
+            TextView t = Estilo.texto(this, ABAS[i][1], deitado() ? 14 : 11, Estilo.TEXTO, true);
+            t.setSingleLine(true);
+            t.setPadding(dp(deitado() ? 12 : 0), dp(deitado() ? 0 : 4), 0, 0);
+            b.addView(t);
+            b.setOnClickListener(x -> {
+                Estilo.animar(x);
+                mostrar(chave);
+                rolagem.scrollTo(0, 0);
+            });
+            m.addView(b, margens(6));
+            botoesMenu.put(chave, b);
         }
-        return fundoArred(cor, 16, 0x33FFFFFF);
+        return m;
     }
 
-    // Efeito de toque: o elemento encolhe um pouco ao ser apertado e volta ao soltar
-    private void animarToque(View v) {
-        v.animate().cancel();
-        v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(80).withEndAction(() ->
-                v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()).start();
-    }
-
-    private GradientDrawable fundoArred(int cor, int raio, int borda) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(cor);
-        g.setCornerRadius(dp(raio));
-        if (borda != 0) g.setStroke(dp(1), borda);
-        return g;
-    }
-
-    private TextView texto(String s, int sp, boolean negrito, int cor) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(sp);
-        t.setTextColor(cor);
-        if (negrito) t.setTypeface(Typeface.DEFAULT_BOLD);
-        return t;
-    }
-
-    private TextView sub(String s) {
-        TextView t = texto(s, 12, false, SUB);
-        t.setPadding(0, dp(2), 0, dp(4));
-        return t;
-    }
-
-    private LinearLayout cartao(String titulo, View... filhos) {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(16), dp(14), dp(16), dp(16));
-        c.setBackground(fundoArred(CARTAO, 22, 0x40FF3B3B));
-        if (titulo != null) {
-            TextView t = texto(titulo, 15, true, TEXTO);
-            t.setPadding(0, 0, 0, dp(4));
-            c.addView(t);
+    private void mostrar(String chave) {
+        if (pagina == null) return;
+        aba = chave;
+        for (Map.Entry<String, LinearLayout> e : botoesMenu.entrySet()) {
+            e.getValue().setBackground(e.getKey().equals(chave) ? Estilo.degrade(this, 16) : null);
         }
-        for (View f : filhos) c.addView(f);
-        return c;
+        int y = rolagem.getScrollY();
+        pagina.removeAllViews();
+        larguraTexto = null;
+        switch (chave) {
+            case "tela": paginaTela(); break;
+            case "desempenho": paginaDesempenho(); break;
+            case "mapeador": paginaMapeador(); break;
+            case "limpeza": paginaLimpeza(); break;
+            case "ajustes": paginaAjustes(); break;
+            default: paginaJogos();
+        }
+        rolagem.post(() -> rolagem.scrollTo(0, y));
     }
 
-    private LinearLayout linha(String titulo, String dica, View controle) {
+    private void redesenhar() {
+        mostrar(aba);
+    }
+
+    // ------------------------------------------------------------------
+    // Peças
+    // ------------------------------------------------------------------
+    private LinearLayout vertical() {
         LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.HORIZONTAL);
-        l.setGravity(Gravity.CENTER_VERTICAL);
-        l.setPadding(0, dp(12), 0, dp(4));
-        LinearLayout t = new LinearLayout(this);
-        t.setOrientation(LinearLayout.VERTICAL);
-        t.addView(texto(titulo, 14, true, TEXTO));
-        if (dica != null) t.addView(texto(dica, 11, false, SUB));
-        l.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
-        l.addView(controle);
+        l.setOrientation(LinearLayout.VERTICAL);
         return l;
     }
 
-    private Switch novoSwitch(boolean marcado, OnBool ao) {
-        Switch s = new Switch(this);
-        s.setChecked(marcado);
-        s.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-        s.setTrackTintList(new ColorStateList(
-                new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{ROXO, 0x33FFFFFF}));
-        s.setOnCheckedChangeListener((b, v) -> ao.mudou(v));
-        return s;
+    private LinearLayout.LayoutParams margens(int topo) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.setMargins(0, dp(topo), 0, 0);
+        return p;
     }
 
-    // Barra com valor: o valor aparece ao arrastar e a ação roda quando o dedo solta
-    private LinearLayout linhaSlider(String titulo, int min, int max, int atual, String sufixo, OnInt ao) {
+    private void titulo(String t, String s) {
+        pagina.addView(Estilo.texto(this, t, 25, Estilo.TEXTO, true));
+        pagina.addView(nota(s));
+    }
+
+    private TextView nota(String s) {
+        TextView t = Estilo.texto(this, s, 13, Estilo.SUB, false);
+        t.setPadding(0, dp(4), 0, dp(8));
+        return t;
+    }
+
+    private LinearLayout cartao(String titulo) {
+        LinearLayout c = vertical();
+        c.setPadding(dp(14), dp(13), dp(14), dp(14));
+        c.setBackground(Estilo.fundo(this, Estilo.CARTAO, 20, Estilo.BORDA));
+        if (titulo != null) {
+            TextView t = Estilo.texto(this, titulo, 16, Estilo.LILAS, true);
+            t.setPadding(0, 0, 0, dp(4));
+            c.addView(t);
+        }
+        pagina.addView(c, margens(10));
+        return c;
+    }
+
+    private void botoes(LinearLayout pai, View... vs) {
+        LinearLayout l = null;
+        int porLinha = deitado() ? 4 : 2;
+        for (int i = 0; i < vs.length; i++) {
+            if (i % porLinha == 0) {
+                l = new LinearLayout(this);
+                pai.addView(l, margens(8));
+            }
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1f);
+            p.setMargins(dp(3), 0, dp(3), 0);
+            l.addView(vs[i], p);
+        }
+    }
+
+    private TextView botao(String s, boolean marcado, Runnable acao) {
+        return Estilo.botao(this, s, marcado, acao);
+    }
+
+    private void interruptor(LinearLayout pai, String nome, String dica, boolean ligado, Consumer<Boolean> acao) {
         LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setPadding(0, dp(12), 0, 0);
-        LinearLayout topo = new LinearLayout(this);
-        topo.setOrientation(LinearLayout.HORIZONTAL);
-        topo.addView(texto(titulo, 14, true, TEXTO), new LinearLayout.LayoutParams(0, -2, 1f));
-        final TextView valor = texto((atual) + sufixo, 15, true, LILAS);
-        topo.addView(valor);
-        l.addView(topo);
-        final int[] atualVal = {atual};
-        SeekBar sb = new SeekBar(this);
-        sb.setMax(max - min);
-        sb.setProgress(atual - min);
-        sb.setProgressTintList(ColorStateList.valueOf(ROXO));
-        sb.setProgressBackgroundTintList(ColorStateList.valueOf(0x22FFFFFF));
-        sb.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout textos = vertical();
+        textos.addView(Estilo.texto(this, nome, 14, Estilo.TEXTO, true));
+        if (dica != null) textos.addView(Estilo.texto(this, dica, 12, Estilo.SUB, false));
+        l.addView(textos, new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(ligado);
+        sw.setThumbTintList(cores(Estilo.ROXO, 0xFFBBBBBB));
+        sw.setTrackTintList(cores(0x99A855F7, 0x55FFFFFF));
+        sw.setOnCheckedChangeListener((v, on) -> acao.accept(on));
+        l.addView(sw);
+        pai.addView(l, margens(10));
+    }
+
+    private ColorStateList cores(int ligado, int desligado) {
+        return new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ligado, desligado});
+    }
+
+    private void deslizante(LinearLayout pai, String nome, int min, int max, int valor, String unidade,
+                            IntConsumer soltou) {
+        TextView t = Estilo.texto(this, nome + ": " + valor + unidade, 14, Estilo.TEXTO, true);
+        pai.addView(t, margens(10));
+        SeekBar b = new SeekBar(this);
+        b.setMax(max - min);
+        b.setProgress(Math.max(0, Math.min(max - min, valor - min)));
+        b.setThumbTintList(ColorStateList.valueOf(Estilo.ROXO));
+        b.setProgressTintList(ColorStateList.valueOf(Estilo.ROXO));
+        b.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar s, int p, boolean doUsuario) {
-                atualVal[0] = p + min;
-                valor.setText(atualVal[0] + sufixo);
+                t.setText(nome + ": " + (p + min) + unidade);
             }
 
             @Override
@@ -1302,177 +367,742 @@ public class MainActivity extends Activity {
 
             @Override
             public void onStopTrackingTouch(SeekBar s) {
-                ao.mudou(atualVal[0]);
+                soltou.accept(s.getProgress() + min);
             }
         });
-        l.addView(sb, new LinearLayout.LayoutParams(-1, -2));
-        return l;
+        pai.addView(b, margens(4));
     }
 
-    private Button botao(String texto, int cor, Runnable acao) {
-        Button b = new Button(this);
-        b.setText(texto);
-        b.setAllCaps(false);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(14);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setPadding(dp(10), dp(13), dp(10), dp(13));
-        // Ondulação ao tocar + leve encolhimento: deixa claro que o botão foi apertado
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), fundoBotao(cor), null));
-        b.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_DOWN) {
-                v.animate().cancel();
-                v.animate().scaleX(0.93f).scaleY(0.93f).alpha(0.7f).setDuration(80).start();
-            } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
-                v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).start();
-            }
-            return false;
-        });
-        if (acao != null) b.setOnClickListener(v -> acao.run());
-        return b;
-    }
-
-    private LinearLayout linhaBotoes(View... bs) {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.HORIZONTAL);
-        l.setPadding(0, dp(12), 0, 0);
-        for (View b : bs) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
-            p.setMargins(dp(3), 0, dp(3), 0);
-            l.addView(b, p);
-        }
-        return l;
-    }
-
-    // Fundo com linhas roxas animadas (leve: cerca de 20 quadros por segundo)
-    static class FundoView extends View {
-        private final float[][] pts = new float[44][4];
-        private final Paint linha = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ponto = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        final Runnable passo = new Runnable() {
-            @Override
-            public void run() {
-                mover();
-                invalidate();
-                postDelayed(this, 50);
-            }
-        };
-
-        FundoView(Context c) {
-            super(c);
-            Random r = new Random();
-            for (float[] p : pts) {
-                p[0] = r.nextFloat();
-                p[1] = r.nextFloat();
-                p[2] = (r.nextFloat() - 0.5f) * 0.004f;
-                p[3] = (r.nextFloat() - 0.5f) * 0.004f;
-            }
-            linha.setStyle(Paint.Style.STROKE);
-            linha.setStrokeWidth(1.6f);
-            ponto.setStyle(Paint.Style.FILL);
-            ponto.setColor(0x8CFCA5A5);
-        }
-
-        private void mover() {
-            for (float[] p : pts) {
-                p[0] += p[2];
-                p[1] += p[3];
-                if (p[0] < 0 || p[0] > 1) p[2] = -p[2];
-                if (p[1] < 0 || p[1] > 1) p[3] = -p[3];
-            }
-        }
-
-        @Override
-        protected void onAttachedToWindow() {
-            super.onAttachedToWindow();
-            postDelayed(passo, 50);
-        }
-
-        @Override
-        protected void onDetachedFromWindow() {
-            removeCallbacks(passo);
-            super.onDetachedFromWindow();
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            super.onDraw(c);
-            float w = getWidth();
-            float h = getHeight();
-            for (int i = 0; i < pts.length; i++) {
-                for (int j = i + 1; j < pts.length; j++) {
-                    float dx = (pts[i][0] - pts[j][0]) * w;
-                    float dy = (pts[i][1] - pts[j][1]) * h;
-                    float d = (float) Math.sqrt(dx * dx + dy * dy);
-                    if (d < 170) {
-                        linha.setColor(Color.argb((int) (90 * (1 - d / 170f)), 255, 20, 20));
-                        c.drawLine(pts[i][0] * w, pts[i][1] * h, pts[j][0] * w, pts[j][1] * h, linha);
-                    }
-                }
-            }
-            for (float[] p : pts) c.drawCircle(p[0] * w, p[1] * h, 2.2f, ponto);
-        }
+    private void aviso(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 
     // ------------------------------------------------------------------
-    // Funções usadas pelo FpsService e pelo LimpezaService (não mexer)
+    // Shizuku
     // ------------------------------------------------------------------
-
-    static String executar(String cmd) {
+    private void pedirPermissao() {
         try {
-            Method m = Shizuku.class.getDeclaredMethod("newProcess",
-                    String[].class, String[].class, String.class);
-            m.setAccessible(true);
-            Process p = (Process) m.invoke(null,
-                    new String[]{"sh", "-c", "(" + cmd + ") 2>&1"}, null, null);
-            StringBuilder s = new StringBuilder();
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-                String linha;
-                while ((linha = r.readLine()) != null) s.append(linha).append('\n');
+            if (!Shizuku.pingBinder()) aviso("Abra o app Shizuku e toque em Iniciar");
+            else if (!Nucleo.pronto()) Shizuku.requestPermission(1);
+        } catch (Throwable e) {
+            aviso("Shizuku indisponível");
+        }
+        atualizarStatus();
+    }
+
+    private void atualizarStatus() {
+        ui.post(() -> {
+            boolean ok = Nucleo.pronto();
+            if (veu != null) veu.setVisibility(ok ? View.GONE : View.VISIBLE);
+            if (estado == null) return;
+            estado.setText(ok ? "● Shizuku\nconectado" : "● Shizuku\ndesligado");
+            estado.setTextColor(ok ? Estilo.VERDE : Estilo.AMBAR);
+            estado.setBackground(Estilo.fundo(this, ok ? 0x2222C55E : 0x22FBBF24, 12,
+                    ok ? Estilo.VERDE : Estilo.AMBAR));
+        });
+    }
+
+    private void rodar(String cmd, Consumer<String> depois) {
+        if (!Nucleo.pronto()) {
+            aviso("Conecte o Shizuku primeiro");
+            return;
+        }
+        fila.execute(() -> {
+            String saida = Nucleo.executar(cmd);
+            ui.post(() -> {
+                ultimoResultado = saida.trim().isEmpty() ? "Comando executado." : saida.trim();
+                if (depois != null) depois.accept(saida);
+            });
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Lista de apps
+    // ------------------------------------------------------------------
+    private void lerApps() {
+        new Thread(() -> {
+            PackageManager pm = getPackageManager();
+            List<App> lista = new ArrayList<>();
+            Set<String> vistos = new HashSet<>();
+            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            for (ResolveInfo r : pm.queryIntentActivities(i, 0)) {
+                String p = r.activityInfo.packageName;
+                if (p.equals(getPackageName()) || !vistos.add(p)) continue;
+                App a = new App();
+                a.pacote = p;
+                a.nome = r.loadLabel(pm).toString();
+                a.icone = r.loadIcon(pm);
+                a.baixado = (r.activityInfo.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0;
+                lista.add(a);
             }
-            int codigo = p.waitFor();
-            return s + (codigo == 0 ? "" : "Erro " + codigo);
+            Collections.sort(lista, (x, y) -> x.nome.compareToIgnoreCase(y.nome));
+            ui.post(() -> {
+                apps.clear();
+                apps.addAll(lista);
+                redesenhar();
+            });
+        }).start();
+    }
+
+    private App app(String pacote) {
+        for (App a : apps) {
+            if (a.pacote.equals(pacote)) return a;
+        }
+        return null;
+    }
+
+    private List<String> jogos() {
+        List<String> l = new ArrayList<>(prefs.getStringSet("jogos", new HashSet<>()));
+        Collections.sort(l);
+        return l;
+    }
+
+    private void gravarConjunto(String chave, Set<String> v) {
+        prefs.edit().putStringSet(chave, new HashSet<>(v)).apply();
+    }
+
+    private LinearLayout linhaApp(App a, String sub, boolean marcado, Runnable toque) {
+        LinearLayout l = new LinearLayout(this);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(dp(10), dp(10), dp(10), dp(10));
+        l.setBackground(Estilo.fundo(this, marcado ? 0x887C3AED : 0x14FFFFFF, 14,
+                marcado ? Estilo.ROXO : 0x22FFFFFF));
+        ImageView ic = new ImageView(this);
+        ic.setImageDrawable(a.icone);
+        l.addView(ic, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout t = vertical();
+        t.setPadding(dp(10), 0, 0, 0);
+        t.addView(Estilo.texto(this, a.nome, 14, Estilo.TEXTO, true));
+        if (sub != null) t.addView(Estilo.texto(this, sub, 12, Estilo.SUB, false));
+        l.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (marcado) l.addView(Estilo.texto(this, "✓", 18, Estilo.TEXTO, true));
+        l.setOnClickListener(v -> {
+            Estilo.animar(v);
+            toque.run();
+        });
+        return l;
+    }
+
+    // ------------------------------------------------------------------
+    // Jogos
+    // ------------------------------------------------------------------
+    private boolean escolhendoJogo = false;
+
+    private void paginaJogos() {
+        titulo("Meus jogos", "Escolha o jogo e toque em Jogar. O jogo não é reiniciado.");
+        List<String> meus = jogos();
+        for (String p : meus) {
+            App a = app(p);
+            if (a == null) continue;
+            LinearLayout c = cartao(null);
+            LinearLayout topo = new LinearLayout(this);
+            topo.setGravity(Gravity.CENTER_VERTICAL);
+            ImageView ic = new ImageView(this);
+            ic.setImageDrawable(a.icone);
+            topo.addView(ic, new LinearLayout.LayoutParams(dp(54), dp(54)));
+            TextView n = Estilo.texto(this, a.nome, 17, Estilo.TEXTO, true);
+            n.setPadding(dp(12), 0, 0, 0);
+            topo.addView(n);
+            c.addView(topo);
+            botoes(c, botao("▶  Jogar", true, () -> jogar(p)));
+            interruptor(c, "Usar mapeador", "Teclado e mouse dentro deste jogo",
+                    prefs.getBoolean("mapa_on_" + p, true),
+                    on -> prefs.edit().putBoolean("mapa_on_" + p, on).apply());
+            interruptor(c, "Abrir o mapeador sozinho", "Quando o jogo abrir por fora do EduSense",
+                    prefs.getBoolean("auto_" + p, false),
+                    on -> prefs.edit().putBoolean("auto_" + p, on).apply());
+            botoes(c,
+                    botao("Otimizar (1 vez)", false, () -> otimizar(p)),
+                    botao("Remover", false, () -> {
+                        Set<String> s = new HashSet<>(jogos());
+                        s.remove(p);
+                        gravarConjunto("jogos", s);
+                        prefs.edit().remove("auto_" + p).apply();
+                        redesenhar();
+                    }));
+        }
+
+        LinearLayout c = cartao("Adicionar jogo");
+        botoes(c, botao(escolhendoJogo ? "Fechar lista" : "+ Escolher jogo", !escolhendoJogo, () -> {
+            escolhendoJogo = !escolhendoJogo;
+            redesenhar();
+        }));
+        if (!escolhendoJogo) return;
+        for (App a : apps) {
+            if (!a.baixado || meus.contains(a.pacote)) continue;
+            c.addView(linhaApp(a, null, false, () -> {
+                Set<String> s = new HashSet<>(jogos());
+                s.add(a.pacote);
+                gravarConjunto("jogos", s);
+                escolhendoJogo = false;
+                redesenhar();
+            }), margens(8));
+        }
+    }
+
+    private void jogar(String pacote) {
+        boolean mapear = prefs.getBoolean("mapa_on_" + pacote, true);
+        if (mapear && MapeadorService.ativo == null) {
+            aviso("Ative o mapeador na aba Mapeador (ou desligue 'Usar mapeador')");
+            mostrar("mapeador");
+            return;
+        }
+        Intent i = getPackageManager().getLaunchIntentForPackage(pacote);
+        if (i == null) {
+            aviso("Não consegui abrir esse jogo");
+            return;
+        }
+        // o contador é ligado antes de sair do app
+        if (FpsService.algumAtivo(prefs) && !FpsService.ligado && Settings.canDrawOverlays(this)) {
+            startForegroundService(new Intent(this, FpsService.class));
+        }
+        startActivity(i);
+        if (mapear) {
+            final MapeadorService s = MapeadorService.ativo;
+            new Handler(Looper.getMainLooper()).postDelayed(() -> s.abrirOverlay(pacote), 1500);
+        }
+    }
+
+    private void otimizar(String pacote) {
+        new AlertDialog.Builder(this)
+                .setTitle("Otimizar jogo")
+                .setMessage("O Android recompila o jogo para carregar mais leve. Leva alguns minutos e o celular "
+                        + "esquenta um pouco. Faça uma vez depois de cada atualização do jogo, sem estar jogando.")
+                .setPositiveButton("Começar", (d, w) -> {
+                    aviso("Otimizando... aguarde o aviso de pronto");
+                    rodar("cmd package compile -m speed -f " + pacote,
+                            s -> aviso(s.contains("Success") ? "Jogo otimizado" : "Resultado em Ajustes"));
+                })
+                .setNegativeButton("Agora não", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------
+    // Tela
+    // ------------------------------------------------------------------
+    private void paginaTela() {
+        titulo("Tela", "Largura mínima, taxa de atualização, toque e contador.");
+
+        LinearLayout c = cartao("Largura mínima (DPI)");
+        final int[] alvo = {prefs.getInt("larg_dp", 411)};
+        larguraTexto = Estilo.texto(this, "Agora: lendo...", 13, Estilo.CIANO, true);
+        c.addView(larguraTexto);
+        deslizante(c, "Escolher", 320, 900, alvo[0], " dp", v -> {
+            alvo[0] = v;
+            prefs.edit().putInt("larg_dp", v).apply();
+        });
+        botoes(c, botao("Aplicar", true, () -> aplicarLargura(alvo[0])),
+                botao("Restaurar", false, this::restaurarLargura));
+        lerLargura();
+
+        c = cartao("Taxa de atualização");
+        float maior = 60;
+        for (float t : getWindowManager().getDefaultDisplay().getSupportedRefreshRates()) maior = Math.max(maior, t);
+        final float max = maior;
+        int hz = prefs.getInt("hz_escolhido", -1);
+        botoes(c, botao("60 Hz", hz == 0, () -> aplicarHz(0, 60)),
+                botao("120 Hz", hz == 1, () -> aplicarHz(1, 120)),
+                botao("Máximo (" + Math.round(max) + ")", hz == 2, () -> aplicarHz(2, max)));
+
+        c = cartao("Toque e animações");
+        interruptor(c, "Remover animações", "O sistema fica mais rápido de navegar",
+                prefs.getBoolean("anim_off", false), this::animacoes);
+        deslizante(c, "Atraso do toque longo", 100, 600, prefs.getInt("atraso", 400), " ms", v -> {
+            prefs.edit().putInt("atraso", v).apply();
+            rodar("settings put secure long_press_timeout " + v, null);
+        });
+        deslizante(c, "Velocidade do ponteiro", -7, 7, prefs.getInt("ponteiro", 0), "", v -> {
+            prefs.edit().putInt("ponteiro", v).apply();
+            rodar("settings put system pointer_speed " + v, null);
+        });
+
+        c = cartao("Contador de FPS e temperatura");
+        c.addView(nota("Estilo BlueStacks, preto e branco. Arraste o contador para mudar de lugar. "
+                + "Desligado, não usa nada do processador."));
+        TextView prev = Estilo.texto(this, " FPS 60   T 44° ", 13, 0xFFFFFFFF, true);
+        prev.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        prev.setBackgroundColor(0xFF000000);
+        c.addView(prev, new LinearLayout.LayoutParams(-2, -2));
+        interruptor(c, "Mostrar FPS", null, prefs.getBoolean("fps_on", false), on -> {
+            prefs.edit().putBoolean("fps_on", on).apply();
+            atualizarContador();
+        });
+        interruptor(c, "Mostrar temperatura", "O ponto mais quente do processador/GPU",
+                prefs.getBoolean("temp_on", false), on -> {
+                    prefs.edit().putBoolean("temp_on", on).apply();
+                    atualizarContador();
+                });
+        deslizante(c, "Tamanho", 10, 24, prefs.getInt("fps_tamanho", 14), "", v -> {
+            prefs.edit().putInt("fps_tamanho", v).apply();
+            atualizarContador();
+        });
+    }
+
+    private void atualizarContador() {
+        if (!FpsService.algumAtivo(prefs)) {
+            stopService(new Intent(this, FpsService.class));
+        } else if (!Settings.canDrawOverlays(this)) {
+            aviso("Permita 'Sobrepor a outros apps' para o contador");
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } else {
+            FpsService.aplicar(getApplicationContext());
+        }
+    }
+
+    private void animacoes(boolean desligar) {
+        prefs.edit().putBoolean("anim_off", desligar).apply();
+        String n = desligar ? "0" : "1";
+        rodar("settings put global window_animation_scale " + n
+                + "; settings put global transition_animation_scale " + n
+                + "; settings put global animator_duration_scale " + n, null);
+    }
+
+    private void aplicarHz(int escolha, float pico) {
+        if (!Nucleo.pronto()) return;
+        prefs.edit().putInt("hz_escolhido", escolha).apply();
+        redesenhar();
+        // modo 0 = Padrão (60), 1 = Adaptável, 2 = Alto: é o que a tela de Configurações da Samsung mostra
+        String guardar = prefs.contains("modo_original") ? "" : "settings get secure refresh_rate_mode";
+        fila.execute(() -> {
+            if (!guardar.isEmpty()) {
+                String atual = Nucleo.executar(guardar).trim();
+                if (atual.matches("\\d+")) prefs.edit().putString("modo_original", atual).apply();
+            }
+            String cmd = escolha == 0
+                    ? "settings put secure refresh_rate_mode 0; settings delete system peak_refresh_rate; "
+                    + "settings delete system min_refresh_rate"
+                    : "settings put secure refresh_rate_mode " + escolha
+                    + "; settings put system peak_refresh_rate " + pico
+                    + "; settings put system min_refresh_rate " + (escolha == 2 ? pico : 60f);
+            String s = Nucleo.executar(cmd);
+            ui.post(() -> {
+                ultimoResultado = s.trim();
+                aviso("Taxa aplicada");
+            });
+        });
+    }
+
+    // Largura mínima que o sistema está usando (igual às Opções do desenvolvedor)
+    private static int larguraAtual() {
+        Matcher m = Pattern.compile("sw(\\d+)dp").matcher(Nucleo.executar("am get-config"));
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
+    private void lerLargura() {
+        final TextView alvo = larguraTexto;
+        if (!Nucleo.pronto() || alvo == null) return;
+        fila.execute(() -> {
+            int sw = larguraAtual();
+            ui.post(() -> alvo.setText(sw == 0 ? "Agora: não consegui ler" : "Agora: " + sw + " dp"));
+        });
+    }
+
+    private static int numero(String s, String regex) {
+        Matcher m = Pattern.compile(regex).matcher(s);
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
+    private void aplicarLargura(int alvo) {
+        if (!Nucleo.pronto()) return;
+        fila.execute(() -> {
+            String s = Nucleo.executar("wm size; wm density");
+            String tam = s.contains("Override size") ? "Override size: " : "Physical size: ";
+            int a = numero(s, tam + "(\\d+)x"), b = numero(s, tam + "\\d+x(\\d+)");
+            int lado = Math.min(a, b);
+            if (lado == 0) return;
+            int antiga = numero(s, "Override density: (\\d+)");
+            String voltar = antiga > 0 ? "wm density " + antiga : "wm density reset";
+            if (!prefs.contains("dpi_original")) prefs.edit().putString("dpi_original", voltar).apply();
+            // ajusta até o sistema informar exatamente a largura pedida
+            int dens = lado * 160 / alvo;
+            for (int t = 0; t < 4; t++) {
+                Nucleo.executar("wm density " + dens);
+                int sw = larguraAtual();
+                if (sw == 0 || sw == alvo) break;
+                int novo = Math.round(dens * (float) sw / alvo);
+                if (novo == dens) break;
+                dens = novo;
+            }
+            Nucleo.executar("wm density " + dens);
+            ui.post(() -> confirmarLargura(voltar));
+        });
+    }
+
+    private void confirmarLargura(String voltar) {
+        voltarDpi = voltar;
+        segundos = 10;
+        dialogoDpi = new AlertDialog.Builder(this)
+                .setTitle("Manter essa largura?")
+                .setMessage("Volta sozinho em 10 s.")
+                .setCancelable(false)
+                .setPositiveButton("Manter", (d, w) -> {
+                    ui.removeCallbacks(contagem);
+                    dialogoDpi = null;
+                    lerLargura();
+                })
+                .setNegativeButton("Voltar", (d, w) -> desfazerLargura())
+                .show();
+        ui.removeCallbacks(contagem);
+        ui.postDelayed(contagem, 1000);
+    }
+
+    private void desfazerLargura() {
+        ui.removeCallbacks(contagem);
+        if (dialogoDpi != null) dialogoDpi.dismiss();
+        dialogoDpi = null;
+        if (voltarDpi != null) rodar(voltarDpi, s -> lerLargura());
+    }
+
+    private void restaurarLargura() {
+        String o = prefs.getString("dpi_original", null);
+        if (o == null) {
+            aviso("O app ainda não mudou a largura");
+            return;
+        }
+        rodar(o, s -> {
+            prefs.edit().remove("dpi_original").apply();
+            lerLargura();
+            aviso("Largura restaurada");
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Desempenho
+    // ------------------------------------------------------------------
+    private void paginaDesempenho() {
+        titulo("Desempenho", "Só ajustes leves: nada aqui força o processador nem fica rodando escondido. "
+                + "O que você ligar fica ligado até desligar aqui.");
+
+        LinearLayout c = cartao("Modo jogo completo");
+        interruptor(c, "Ligar tudo de uma vez", "Os quatro ajustes abaixo",
+                prefs.getBoolean("booster", false), on -> {
+                    prefs.edit().putBoolean("booster", on).apply();
+                    animacoes(on);
+                    naoPerturbe(on);
+                    busca(on);
+                    modoJogo(on);
+                    ui.postDelayed(this::redesenhar, 250);
+                });
+
+        c = cartao("Ajustes");
+        interruptor(c, "Remover animações", "Menos trabalho na troca de telas",
+                prefs.getBoolean("anim_off", false), this::animacoes);
+        interruptor(c, "Não perturbe", "Sem avisos pulando na frente do jogo",
+                prefs.getBoolean("dnd", false), this::naoPerturbe);
+        interruptor(c, "Parar busca de Wi‑Fi e Bluetooth", "Pode reduzir pequenas travadas de rede",
+                prefs.getBoolean("busca_off", false), this::busca);
+        interruptor(c, "Modo jogo do Android", "Pede desempenho para os jogos da lista (se o jogo aceitar)",
+                prefs.getBoolean("modo_jogo", false), this::modoJogo);
+        interruptor(c, "Bateria sem restrição nos jogos", "O Android não limita o jogo em segundo plano",
+                prefs.getBoolean("bateria", false), this::bateria);
+
+        c = cartao("Resolução");
+        c.addView(nota("Menor resolução = menos peso. 'No celular todo' muda tudo; 'Só nos jogos' muda só os "
+                + "jogos da lista (alguns jogos ignoram)."));
+        final int[] pct = {prefs.getInt("res_pct", 100)};
+        Point t = new Point();
+        getWindowManager().getDefaultDisplay().getRealSize(t);
+        TextView medida = Estilo.texto(this, "", 13, Estilo.CIANO, true);
+        c.addView(medida);
+        deslizante(c, "Nitidez", 50, 100, pct[0], "%", v -> {
+            pct[0] = Math.round(v / 5f) * 5;
+            prefs.edit().putInt("res_pct", pct[0]).apply();
+            redesenhar();
+        });
+        fila.execute(() -> {
+            String s = Nucleo.pronto() ? Nucleo.executar("wm size") : "";
+            int a = numero(s, "Physical size: (\\d+)x"), b = numero(s, "Physical size: \\d+x(\\d+)");
+            ui.post(() -> medida.setText(a == 0 ? "" : "Vai ficar: " + a * pct[0] / 100 + " x " + b * pct[0] / 100
+                    + "   (original " + a + " x " + b + ")"));
+        });
+        botoes(c, botao("No celular todo", false, () -> resolucaoGeral(pct[0])),
+                botao("Só nos jogos", false, () -> resolucaoJogos(pct[0])),
+                botao("Deixar original", true, this::resolucaoOriginal));
+    }
+
+    private void naoPerturbe(boolean on) {
+        prefs.edit().putBoolean("dnd", on).apply();
+        rodar("cmd notification set_dnd " + (on ? "priority" : "off"), null);
+    }
+
+    private void busca(boolean desligar) {
+        prefs.edit().putBoolean("busca_off", desligar).apply();
+        String v = desligar ? "0" : "1";
+        rodar("settings put global wifi_scan_always_enabled " + v
+                + "; settings put global ble_scan_always_enabled " + v, null);
+    }
+
+    private void modoJogo(boolean on) {
+        prefs.edit().putBoolean("modo_jogo", on).apply();
+        StringBuilder c = new StringBuilder();
+        for (String p : jogos()) c.append("cmd game mode ").append(on ? "performance " : "standard ").append(p).append("; ");
+        if (c.length() == 0) aviso("Adicione um jogo na aba Jogos");
+        else rodar(c.toString(), null);
+    }
+
+    private void bateria(boolean on) {
+        prefs.edit().putBoolean("bateria", on).apply();
+        StringBuilder c = new StringBuilder();
+        for (String p : jogos()) {
+            c.append("cmd appops set ").append(p).append(" RUN_ANY_IN_BACKGROUND ").append(on ? "allow" : "default")
+                    .append("; dumpsys deviceidle whitelist ").append(on ? "+" : "-").append(p).append("; ");
+        }
+        if (c.length() == 0) aviso("Adicione um jogo na aba Jogos");
+        else rodar(c.toString(), null);
+    }
+
+    private void resolucaoGeral(int pct) {
+        rodar("wm size", s -> {
+            int a = numero(s, "Physical size: (\\d+)x"), b = numero(s, "Physical size: \\d+x(\\d+)");
+            if (a == 0) return;
+            prefs.edit().putBoolean("res_geral", true).apply();
+            rodar("wm size " + (a * pct / 100 / 2 * 2) + "x" + (b * pct / 100 / 2 * 2),
+                    r -> aviso("Aplicado no celular todo. A largura em dp pode mudar."));
+        });
+    }
+
+    private void resolucaoJogos(int pct) {
+        if (jogos().isEmpty()) {
+            aviso("Adicione um jogo na aba Jogos");
+            return;
+        }
+        StringBuilder c = new StringBuilder();
+        for (String p : jogos()) {
+            c.append("am compat reset-all ").append(p).append("; ");
+            if (pct <= 90) {
+                c.append("am compat enable DOWNSCALE_").append(pct).append(' ').append(p)
+                        .append("; am compat enable DOWNSCALED ").append(p).append("; ");
+            }
+        }
+        prefs.edit().putStringSet("reduzidos", new HashSet<>(jogos())).apply();
+        rodar(c.toString(), s -> aviso("Aplicado. Abra o jogo de novo."));
+    }
+
+    private void resolucaoOriginal() {
+        StringBuilder c = new StringBuilder("wm size reset");
+        for (String p : prefs.getStringSet("reduzidos", new HashSet<>())) c.append("; am compat reset-all ").append(p);
+        prefs.edit().remove("reduzidos").remove("res_geral").apply();
+        rodar(c.toString(), s -> aviso("Resolução original"));
+    }
+
+    // ------------------------------------------------------------------
+    // Mapeador
+    // ------------------------------------------------------------------
+    private void paginaMapeador() {
+        titulo("Mapeador", "Teclado e mouse viram toques. A edição é feita dentro do jogo, no botão E.");
+        LinearLayout c = cartao("Ativação");
+        boolean acess = MapeadorService.ativo != null;
+        boolean sobre = Settings.canDrawOverlays(this);
+        c.addView(Estilo.texto(this, (acess ? "✓ " : "✗ ") + "Serviço do mapeador", 14,
+                acess ? Estilo.VERDE : Estilo.AMBAR, true), margens(6));
+        c.addView(Estilo.texto(this, (sobre ? "✓ " : "✗ ") + "Sobrepor a outros apps (contador)", 14,
+                sobre ? Estilo.VERDE : Estilo.AMBAR, true), margens(4));
+        botoes(c, botao("Ativar tudo sozinho", !acess, this::ativarTudo),
+                botao("Abrir Acessibilidade", false,
+                        () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+
+        c = cartao("Como usar");
+        c.addView(nota("1. Na aba Jogos, adicione o jogo e toque em Jogar.\n"
+                + "2. Dentro do jogo, toque no botão E.\n"
+                + "3. Adicione os botões, arraste até o lugar e escolha as teclas.\n"
+                + "4. Toque em ✓ Jogar.\n\n"
+                + "Tecla ' (abaixo do Esc): troca entre SETA (menus) e MIRA (jogo).\n"
+                + "F1: mostra ou esconde o botão E.\nF2: esconde o HUD.\n"
+                + "Essas teclas podem ser trocadas no botão E.\n\n"
+                + "Atenção: alguns jogos, como o Free Fire, podem punir a conta por usar mapeador."));
+
+        c = cartao("Seta do mouse");
+        c.addView(nota("Cor, tamanho e velocidade ficam no botão E, dentro do jogo. Aqui você pode usar uma imagem."));
+        botoes(c, botao("Importar seta PNG", false, () -> {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("image/png");
+                    startActivityForResult(i, PEDIDO_SETA);
+                }),
+                botao("Seta padrão", false, () -> {
+                    prefs.edit().putBoolean("seta_skin_ativa", false).apply();
+                    aviso("Seta padrão");
+                }));
+    }
+
+    private void ativarTudo() {
+        String nome = new ComponentName(this, MapeadorService.class).flattenToString();
+        rodar("appops set " + getPackageName() + " SYSTEM_ALERT_WINDOW allow; "
+                + "atual=$(settings get secure enabled_accessibility_services); "
+                + "case \"$atual\" in *" + getPackageName() + "/*) ;; "
+                + "null|'') settings put secure enabled_accessibility_services " + nome + " ;; "
+                + "*) settings put secure enabled_accessibility_services \"$atual:" + nome + "\" ;; esac; "
+                + "settings put secure accessibility_enabled 1", s -> ui.postDelayed(this::redesenhar, 1200));
+    }
+
+    @Override
+    protected void onActivityResult(int pedido, int resultado, Intent dados) {
+        super.onActivityResult(pedido, resultado, dados);
+        if (pedido != PEDIDO_SETA || resultado != RESULT_OK || dados == null || dados.getData() == null) return;
+        try (InputStream in = getContentResolver().openInputStream(dados.getData());
+             OutputStream out = new FileOutputStream(new File(getFilesDir(), "seta_skin.png"))) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            prefs.edit().putBoolean("seta_skin_ativa", true).apply();
+            aviso("Seta importada");
         } catch (Exception e) {
-            return "Erro: " + e;
+            aviso("Não consegui usar essa imagem");
         }
     }
 
-    // Abre um processo que fica rodando (usado pelo contador de FPS)
-    static Process abrirProcesso(String script) throws Exception {
-        Method m = Shizuku.class.getDeclaredMethod("newProcess",
-                String[].class, String[].class, String.class);
-        m.setAccessible(true);
-        return (Process) m.invoke(null, new String[]{"sh", "-c", script}, null, null);
+    // ------------------------------------------------------------------
+    // Limpeza
+    // ------------------------------------------------------------------
+    private boolean protegido(String p) {
+        for (String x : PROTEGIDOS) {
+            if (x.equals(p)) return true;
+        }
+        return false;
     }
 
-    // Bateria "Sem restrição" no jogo; volta ao otimizado ao fechar o app ou desligar
-    static String comandoBateria(String pacote, boolean ligar) {
-        String modo = ligar ? "allow" : "default";
-        return "cmd appops set " + pacote + " RUN_ANY_IN_BACKGROUND " + modo
-                + "; cmd appops set " + pacote + " RUN_IN_BACKGROUND " + modo
-                + "; dumpsys deviceidle whitelist " + (ligar ? "+" : "-") + pacote + "; ";
+    private void paginaLimpeza() {
+        titulo("Limpeza", "Só trabalha quando você toca num botão.");
+        LinearLayout c = cartao("Memória");
+        TextView ram = Estilo.texto(this, "Lendo...", 16, Estilo.TEXTO, true);
+        c.addView(ram);
+        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mi);
+        ram.setText(String.format("%.1f GB de %.1f GB em uso",
+                (mi.totalMem - mi.availMem) / 1073741824.0, mi.totalMem / 1073741824.0));
+        botoes(c, botao("Limpar RAM", true, () -> rodar("am kill-all", s -> {
+                    aviso("RAM limpa");
+                    redesenhar();
+                })),
+                botao("Limpar cache", false, () -> rodar("pm trim-caches 999G", s -> aviso("Cache limpo"))));
+
+        c = cartao("Apps");
+        Set<String> suspensos = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
+        List<App> visiveis = new ArrayList<>();
+        for (App a : apps) {
+            if (!protegido(a.pacote) && (mostrarTodos || a.baixado || suspensos.contains(a.pacote))) visiveis.add(a);
+        }
+        c.addView(nota("Toque para marcar. " + escolhidos.size() + " marcado(s)."));
+        botoes(c, botao("Marcar todos", false, () -> {
+                    boolean tudo = true;
+                    for (App a : visiveis) tudo &= escolhidos.contains(a.pacote);
+                    for (App a : visiveis) {
+                        if (tudo) escolhidos.remove(a.pacote);
+                        else escolhidos.add(a.pacote);
+                    }
+                    redesenhar();
+                }),
+                botao("Ver em uso", false, this::verEmUso),
+                botao("Forçar parada", true, () -> acaoApps("am force-stop", null)),
+                botao("Forçar parada de todos", false, () -> {
+                    StringBuilder s = new StringBuilder();
+                    for (App a : apps) {
+                        if (a.baixado && !protegido(a.pacote)) s.append("am force-stop ").append(a.pacote).append("; ");
+                    }
+                    rodar(s.toString(), r -> aviso("Apps parados"));
+                }),
+                botao("Suspender", false, () -> acaoApps("pm suspend --user 0", true)),
+                botao("Reativar", false, () -> acaoApps("pm unsuspend --user 0", false)));
+        interruptor(c, "Mostrar também apps do aparelho", "Cuidado ao suspender",
+                mostrarTodos, on -> {
+                    mostrarTodos = on;
+                    redesenhar();
+                });
+        for (App a : visiveis) {
+            String sit = suspensos.contains(a.pacote) ? "Suspenso"
+                    : rodando.contains(a.pacote) ? "Em uso agora" : null;
+            c.addView(linhaApp(a, sit, escolhidos.contains(a.pacote), () -> {
+                if (!escolhidos.remove(a.pacote)) escolhidos.add(a.pacote);
+                redesenhar();
+            }), margens(8));
+        }
     }
 
-    // Preferência do driver gráfico por app: 0 padrão, 1 driver de jogo, 2 driver do sistema.
-    static String driverAplicar(String pacote, int modo) {
-        String[] chaves = {"game_driver_opt_in_apps", "game_driver_prerelease_opt_in_apps",
-                "game_driver_opt_out_apps"};
-        StringBuilder log = new StringBuilder();
-        for (int i = 0; i < chaves.length; i++) {
-            String atual = executar("settings get global " + chaves[i]).trim();
-            List<String> lista = new ArrayList<>();
-            if (!atual.isEmpty() && !atual.equals("null") && !atual.startsWith("Erro")) {
-                for (String p : atual.split(",")) {
-                    if (!p.isEmpty() && !p.equals(pacote)) lista.add(p);
-                }
+    private void verEmUso() {
+        rodar("ps -A -o NAME", s -> {
+            rodando.clear();
+            for (String l : s.split("\n")) rodando.add(l.trim().split(":")[0]);
+            redesenhar();
+        });
+    }
+
+    private void acaoApps(String comando, Boolean suspender) {
+        List<String> alvo = new ArrayList<>();
+        for (String p : escolhidos) {
+            if (!protegido(p)) alvo.add(p);
+        }
+        if (alvo.isEmpty()) {
+            aviso("Marque os apps primeiro");
+            return;
+        }
+        StringBuilder s = new StringBuilder();
+        for (String p : alvo) s.append(comando).append(' ').append(p).append("; ");
+        rodar(s.toString(), r -> {
+            if (suspender != null) {
+                Set<String> x = new HashSet<>(prefs.getStringSet("susp_ativos", new HashSet<>()));
+                if (suspender) x.addAll(alvo);
+                else x.removeAll(alvo);
+                gravarConjunto("susp_ativos", x);
             }
-            int destino = modo == 1 ? 0 : (modo == 2 ? 2 : -1);
-            if (i == destino) lista.add(pacote);
-            String novo = android.text.TextUtils.join(",", lista);
-            log.append(executar(novo.isEmpty() ? "settings delete global " + chaves[i]
-                    : "settings put global " + chaves[i] + " " + novo));
+            aviso("Pronto");
+            redesenhar();
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Ajustes
+    // ------------------------------------------------------------------
+    private void paginaAjustes() {
+        titulo("Ajustes", "Aparência e volta ao original.");
+        LinearLayout c = cartao("Aparência");
+        interruptor(c, "Fundo animado", "Para sozinho quando você sai do app",
+                prefs.getBoolean("fundo_animado", true), on -> {
+                    prefs.edit().putBoolean("fundo_animado", on).apply();
+                    fundo.andar(on);
+                });
+
+        c = cartao("Voltar ao original");
+        c.addView(nota("Desliga tudo que o EduSense mudou no celular."));
+        botoes(c, botao("Restaurar tudo", true, () -> new AlertDialog.Builder(this)
+                .setMessage("Voltar tudo ao normal?")
+                .setPositiveButton("Sim", (d, w) -> restaurarTudo())
+                .setNegativeButton("Não", null)
+                .show()));
+
+        c = cartao("Último resultado");
+        TextView r = Estilo.texto(this, ultimoResultado, 12, Estilo.SUB, false);
+        r.setTypeface(Typeface.MONOSPACE);
+        r.setTextIsSelectable(true);
+        c.addView(r);
+    }
+
+    private void restaurarTudo() {
+        if (!Nucleo.pronto()) return;
+        StringBuilder c = new StringBuilder();
+        // só desfaz o que o app realmente mudou
+        if (prefs.getBoolean("anim_off", false)) animacoes(false);
+        if (prefs.getBoolean("dnd", false)) naoPerturbe(false);
+        if (prefs.getBoolean("busca_off", false)) busca(false);
+        if (prefs.getBoolean("modo_jogo", false)) modoJogo(false);
+        if (prefs.getBoolean("bateria", false)) bateria(false);
+        if (prefs.contains("atraso")) c.append("settings delete secure long_press_timeout; ");
+        if (prefs.contains("ponteiro")) c.append("settings put system pointer_speed 0; ");
+        if (prefs.contains("hz_escolhido")) {
+            c.append("settings put secure refresh_rate_mode ").append(prefs.getString("modo_original", "0"))
+                    .append("; settings delete system peak_refresh_rate; settings delete system min_refresh_rate; ");
         }
-        return log.toString();
+        if (prefs.contains("dpi_original")) c.append(prefs.getString("dpi_original", "")).append("; ");
+        if (prefs.getBoolean("res_geral", false)) c.append("wm size reset; ");
+        for (String p : prefs.getStringSet("reduzidos", new HashSet<>())) c.append("am compat reset-all ").append(p).append("; ");
+        for (String p : prefs.getStringSet("susp_ativos", new HashSet<>())) c.append("pm unsuspend --user 0 ").append(p).append("; ");
+        prefs.edit().remove("booster").remove("atraso").remove("ponteiro").remove("hz_escolhido")
+                .remove("modo_original").remove("dpi_original").remove("reduzidos").remove("susp_ativos").remove("res_geral")
+                .putBoolean("fps_on", false).putBoolean("temp_on", false).apply();
+        stopService(new Intent(this, FpsService.class));
+        rodar(c.toString(), s -> {
+            aviso("Tudo voltou ao original");
+            redesenhar();
+        });
     }
 }
