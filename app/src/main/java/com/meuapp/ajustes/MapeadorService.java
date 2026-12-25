@@ -107,6 +107,18 @@ public class MapeadorService extends AccessibilityService {
     private Mapa.Botao botaoSegue;
     private int ultimoSlotSegue = -1;
     private final Runnable etapaSegue = this::etapaSegue;
+    // Anti-congelamento da vista (o GG Mouse tem um modo específico disso pro
+    // Free Fire): delta gigante num quadro só faz o jogo cortar/congelar a vista,
+    // então movimento acima do teto entra em fatias a cada 8ms, na ordem, sem
+    // perder nada. E um dedo de vista arrastando por tempo/distância demais sem
+    // levantar também congela: ele troca sozinho antes disso (auto-release).
+    private static final float VISTA_DELTA_MAX_DP = 160f;
+    private static final long VISTA_AUTO_RELEASE_MS = 3000;
+    private float filaMovX, filaMovY;
+    private boolean drenandoMov = false;
+    private final Runnable drenarMov = this::drenarMovimento;
+    private long vistaDesde = 0;
+    private float vistaDistancia = 0;
     private final Runnable etapa = this::etapaVista;
     private final Runnable descansar = this::recentrarVista;
     private boolean mira = false;       // false = seta na tela; true = mouse controla a vista
@@ -596,6 +608,42 @@ public class MapeadorService extends AccessibilityService {
         kx *= precisao / 100f;
         ky *= precisao / 100f;
         float mx = dx * kx, my = dy * ky;
+        // habilidade mira dentro do círculo do botão e já é limitada por ele: direto
+        for (Mapa.Botao b : preso.keySet()) {
+            if (b.tipo.equals("habilidade")) {
+                aplicarMovimento(mx, my);
+                return;
+            }
+        }
+        // resto entra na fila anti-congelamento: fatias de até VISTA_DELTA_MAX_DP
+        filaMovX += mx;
+        filaMovY += my;
+        if (!drenandoMov) drenarMovimento();
+    }
+
+    private void drenarMovimento() {
+        handler.removeCallbacks(drenarMov);
+        float n = (float) Math.hypot(filaMovX, filaMovY);
+        if (n < 0.01f) {
+            filaMovX = filaMovY = 0;
+            drenandoMov = false;
+            return;
+        }
+        float fatia = Math.min(1f, dp(VISTA_DELTA_MAX_DP) / n);
+        float mx = filaMovX * fatia, my = filaMovY * fatia;
+        filaMovX -= mx;
+        filaMovY -= my;
+        aplicarMovimento(mx, my);
+        if (Math.hypot(filaMovX, filaMovY) >= 0.01f) {
+            drenandoMov = true;
+            handler.postDelayed(drenarMov, 8);
+        } else {
+            filaMovX = filaMovY = 0;
+            drenandoMov = false;
+        }
+    }
+
+    private void aplicarMovimento(float mx, float my) {
         Point t = tela();
 
         // dedo de atirar trocando de lugar: guarda o movimento, não cai na vista
@@ -765,6 +813,8 @@ public class MapeadorService extends AccessibilityService {
             }
             Point t = tela();
             dedoVista = descer(mapa.vistaX * t.x, mapa.vistaY * t.y, 0);
+            vistaDesde = SystemClock.uptimeMillis();
+            vistaDistancia = 0;
             quadro();
         }, QUADRO_JOGO);
     }
@@ -791,6 +841,19 @@ public class MapeadorService extends AccessibilityService {
             return;
         }
         float[] a = areaVista(t);
+        // anti-congelamento: arrastando há muito tempo/distância sem levantar, troca
+        // agora (o movimento vai guardado e entra em fatias depois da troca)
+        vistaDistancia += (float) Math.hypot(mx, my);
+        long agora = SystemClock.uptimeMillis();
+        if (vistaDesde == 0) vistaDesde = agora;
+        if (agora - vistaDesde > VISTA_AUTO_RELEASE_MS
+                || vistaDistancia > (a[2] - a[0]) * 3f) {
+            guardaX += mx;
+            guardaY += my;
+            faseVista = LEVANTAR;
+            etapaVista();
+            return;
+        }
         float cabe = 1f;   // quanto deste movimento cabe antes da borda da área
         if (mx > 0) cabe = Math.min(cabe, (a[2] - d.x) / mx);
         if (mx < 0) cabe = Math.min(cabe, (a[0] - d.x) / mx);
@@ -839,6 +902,8 @@ public class MapeadorService extends AccessibilityService {
                 py = limitar(py, a[1] + dp(8), a[3] - dp(8));
             }
             dedoVista = descer(px, py, 0);
+            vistaDesde = SystemClock.uptimeMillis();
+            vistaDistancia = 0;
             Dedo novo = dedos.get(dedoVista);
             if (novo != null) novo.evitarSlot = ultimoSlotVista;
             quadro();
@@ -893,6 +958,11 @@ public class MapeadorService extends AccessibilityService {
         faseSegue = SEGUE_LIVRE;
         guardaSegueX = guardaSegueY = 0;
         botaoSegue = null;
+        handler.removeCallbacks(drenarMov);
+        filaMovX = filaMovY = 0;
+        drenandoMov = false;
+        vistaDesde = 0;
+        vistaDistancia = 0;
     }
 
     // Botão esquerdo com a seta na tela: toque no lugar da seta (segurar e arrastar funciona)
