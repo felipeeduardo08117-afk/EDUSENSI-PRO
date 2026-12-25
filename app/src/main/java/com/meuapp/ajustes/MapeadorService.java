@@ -1,0 +1,705 @@
+package com.meuapp.ajustes;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.accessibilityservice.GestureDescription;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
+import android.graphics.Path;
+import android.graphics.Point;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+// Mapeador: transforma teclado e mouse em toques.
+// Motores: 0 = automático, 1 = Turbo (Shizuku, vários dedos), 2 = Básico (só acessibilidade).
+public class MapeadorService extends AccessibilityService {
+
+    static MapeadorService ativo;
+
+    // onde a janela do mapeador começa na tela (quase sempre 0,0)
+    static float origemX = 0, origemY = 0;
+
+    SharedPreferences prefs;
+    Mapa mapa = new Mapa();
+    String pacote;
+    int slot = 1;
+
+    private MapeadorOverlay overlay;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    // ---------- dedos na tela ----------
+    private static class Dedo {
+        float x, y;
+        long fim;            // 0 = fica até soltar
+        boolean solto;
+        int slot = -1;
+    }
+
+    private final LinkedHashMap<Integer, Dedo> dedos = new LinkedHashMap<>();
+    private int proximoId = 1;
+    private final boolean[] slotUsado = new boolean[10];
+    private final Runnable relogio = this::quadro;
+
+    // ---------- estado das teclas ----------
+    private final HashMap<Mapa.Botao, Integer> preso = new HashMap<>();
+    private final HashMap<Mapa.Botao, Runnable> agendados = new HashMap<>();
+    private final ArrayList<Mapa.Botao> precisos = new ArrayList<>();
+    private final boolean[] joyApertado = new boolean[4];
+    private boolean joyCorrendo, joyDevagar;
+    private int dedoJoy = 0, dedoVista = 0, dedoSeta = 0;
+    private float restoVistaX, restoVistaY;
+    private boolean mira = false;       // false = seta na tela; true = mouse controla a vista
+
+    // ---------- injetor ----------
+    private volatile BufferedWriter escritor;
+    private volatile Process shell;
+    private volatile boolean preparando = false;
+    private long ultimaTentativa = 0;
+    private String ultimoQuadro = "F 0";
+    private final ExecutorService fila = Executors.newSingleThreadExecutor();
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        prefs = getSharedPreferences("config", MODE_PRIVATE);
+        ativo = this;
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info != null) {
+            info.flags |= AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
+            setServiceInfo(info);
+        }
+    }
+
+    boolean motorTurbo() {
+        int m = prefs.getInt("motor", 0);
+        if (m == 2) return false;
+        return m == 1 || Nucleo.pronto();
+    }
+
+    Point tela() {
+        Point p = new Point();
+        ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(p);
+        return p;
+    }
+
+    private float dp(float v) {
+        return v * getResources().getDisplayMetrics().density;
+    }
+
+    boolean mira() {
+        return mira;
+    }
+
+    // ---------- abrir / fechar ----------
+    void abrirOverlay(String p) {
+        handler.post(() -> {
+            fecharOverlay();
+            pacote = p;
+            slot = prefs.getInt("slot_" + p, 1);
+            mapa = Mapa.carregar(prefs, p, slot);
+            if (motorTurbo()) prepararInjetor();
+            overlay = new MapeadorOverlay(this);
+            overlay.mostrar();
+        });
+    }
+
+    void fecharOverlay() {
+        soltarTudo();
+        mira = false;
+        if (overlay != null) {
+            overlay.remover();
+            overlay = null;
+        }
+        desligarInjetor();
+    }
+
+    void trocarPerfil(int novo) {
+        soltarTudo();
+        slot = novo;
+        prefs.edit().putInt("slot_" + pacote, novo).apply();
+        mapa = Mapa.carregar(prefs, pacote, novo);
+    }
+
+    void salvar() {
+        if (pacote != null) mapa.salvar(prefs, pacote, slot);
+    }
+
+    // Levanta todos os dedos e esquece as teclas apertadas (evita tecla "grudada")
+    void soltarTudo() {
+        for (Runnable r : agendados.values()) handler.removeCallbacks(r);
+        agendados.clear();
+        preso.clear();
+        precisos.clear();
+        for (int i = 0; i < 4; i++) joyApertado[i] = false;
+        joyCorrendo = joyDevagar = false;
+        dedoJoy = dedoVista = dedoSeta = 0;
+        for (Dedo d : dedos.values()) d.solto = true;
+        quadro();
+    }
+
+    // ---------- teclado ----------
+    @Override
+    protected boolean onKeyEvent(KeyEvent e) {
+        if (overlay == null) return false;
+        int k = e.getKeyCode();
+        boolean baixo = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_HOME || k == KeyEvent.KEYCODE_VOLUME_UP
+                || k == KeyEvent.KEYCODE_VOLUME_DOWN || k == KeyEvent.KEYCODE_POWER) return false;
+
+        if (overlay.esperandoTecla()) {
+            if (baixo && e.getRepeatCount() == 0) overlay.teclaEscolhida(k);
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_F1) {
+            if (baixo && e.getRepeatCount() == 0) overlay.alternarIcone();
+            return true;
+        }
+        return entrada(k, baixo, e.getRepeatCount() > 0);
+    }
+
+    // Teclas e botões do mouse passam todos por aqui
+    boolean entrada(int k, boolean baixo, boolean repetida) {
+        if (overlay == null || overlay.editando()) return false;
+
+        if (k == prefs.getInt("tecla_suspender", KeyEvent.KEYCODE_GRAVE)) {
+            if (!repetida) {
+                if (prefs.getBoolean("suspender_segurando", false)) definirMira(baixo);
+                else if (baixo) definirMira(!mira);
+            }
+            return true;
+        }
+        if (k == prefs.getInt("tecla_esconder", KeyEvent.KEYCODE_F2)) {
+            if (baixo && !repetida) {
+                soltarTudo();
+                overlay.alternarHud();
+            }
+            return true;
+        }
+        if (overlay.hudEscondido()) return false;
+        if (joystick(k, baixo)) return true;
+
+        boolean achou = false;
+        for (Mapa.Botao b : mapa.botoes) {
+            if (b.tecla != k) continue;
+            achou = true;
+            if (repetida) continue;
+            if (baixo) apertar(b);
+            else largar(b);
+        }
+        return achou;
+    }
+
+    void definirMira(boolean on) {
+        if (mira == on) return;
+        // troca de modo: solta o que o mouse estava segurando
+        soltar(dedoVista);
+        dedoVista = 0;
+        soltar(dedoSeta);
+        dedoSeta = 0;
+        List<Mapa.Botao> doMouse = new ArrayList<>();
+        for (Mapa.Botao b : preso.keySet()) {
+            if (b.tecla >= Mapa.MOUSE_E) doMouse.add(b);
+        }
+        for (Mapa.Botao b : doMouse) {
+            soltar(preso.remove(b));
+            precisos.remove(b);
+        }
+        mira = on;
+        quadro();
+        if (overlay != null) overlay.modoMira(on);
+    }
+
+    // ---------- botões ----------
+    private void apertar(Mapa.Botao b) {
+        Point t = tela();
+        float x = b.x * t.x, y = b.y * t.y;
+        cancelar(b);
+        if (b.precisao != 100 && !b.tipo.equals("alternar") && !precisos.contains(b)) precisos.add(b);
+
+        // motor básico não sabe segurar o dedo: vira um toque longo
+        if (!motorTurbo() && (b.tipo.equals("segurar") || b.tipo.equals("alternar")
+                || b.tipo.equals("habilidade"))) {
+            gesto(x, y, x, y, Math.max(400, b.duracao));
+            return;
+        }
+
+        Runnable acao;
+        switch (b.tipo) {
+            case "segurar":
+            case "habilidade":
+                acao = () -> {
+                    soltar(preso.remove(b));
+                    preso.put(b, descer(x, y, 0));
+                    if (b.segueMira || b.tipo.equals("habilidade")) {
+                        // enquanto este dedo segue o mouse, o dedo da vista sai da tela
+                        soltar(dedoVista);
+                        dedoVista = 0;
+                    }
+                    quadro();
+                };
+                break;
+            case "alternar":
+                acao = () -> {
+                    if (preso.containsKey(b)) {
+                        soltar(preso.remove(b));
+                        precisos.remove(b);
+                    } else {
+                        preso.put(b, descer(x, y, 0));
+                        if (b.precisao != 100) precisos.add(b);
+                    }
+                    quadro();
+                };
+                break;
+            case "turbo":
+                acao = new Runnable() {
+                    @Override
+                    public void run() {
+                        tocar(x, y, Math.min(b.duracao, b.intervalo - 15));
+                        agendados.put(b, this);
+                        handler.postDelayed(this, b.intervalo);
+                    }
+                };
+                break;
+            case "duplo":
+                acao = () -> {
+                    tocar(x, y, 35);
+                    handler.postDelayed(() -> tocar(x, y, 35), 90);
+                };
+                break;
+            case "deslizar":
+                acao = () -> deslizar(x, y, b.direcao, dp(b.distancia), Math.max(60, b.duracao));
+                break;
+            case "soltar":
+                return;
+            default:
+                acao = () -> tocar(x, y, b.duracao);
+        }
+        agendados.put(b, acao);
+        handler.postDelayed(acao, b.atraso);
+    }
+
+    private void largar(Mapa.Botao b) {
+        if (!b.tipo.equals("alternar")) precisos.remove(b);
+        if (b.tipo.equals("turbo") || b.tipo.equals("segurar") || b.tipo.equals("habilidade")) cancelar(b);
+        if (b.tipo.equals("segurar") || b.tipo.equals("habilidade")) {
+            soltar(preso.remove(b));
+            quadro();
+        } else if (b.tipo.equals("soltar")) {
+            Point t = tela();
+            tocar(b.x * t.x, b.y * t.y, b.duracao);
+        }
+    }
+
+    private void cancelar(Mapa.Botao b) {
+        Runnable r = agendados.remove(b);
+        if (r != null) handler.removeCallbacks(r);
+    }
+
+    // ---------- analógico ----------
+    private boolean joystick(int k, boolean baixo) {
+        if (!mapa.joyLigado || k == 0) return false;
+        int i = -1;
+        for (int j = 0; j < 4; j++) {
+            if (mapa.joyTeclas[j] == k) i = j;
+        }
+        if (i >= 0) joyApertado[i] = baixo;
+        else if (k == mapa.joyCorrer) joyCorrendo = baixo;
+        else if (k == mapa.joyAndar) joyDevagar = baixo;
+        else return false;
+        atualizarJoy();
+        // correr e andar continuam passando para os botões que usem a mesma tecla
+        return i >= 0 || !temBotao(k);
+    }
+
+    private boolean temBotao(int k) {
+        for (Mapa.Botao b : mapa.botoes) {
+            if (b.tecla == k) return true;
+        }
+        return false;
+    }
+
+    private void atualizarJoy() {
+        float dx = (joyApertado[3] ? 1 : 0) - (joyApertado[1] ? 1 : 0);
+        float dy = (joyApertado[2] ? 1 : 0) - (joyApertado[0] ? 1 : 0);
+        if (dx == 0 && dy == 0) {
+            soltar(dedoJoy);
+            dedoJoy = 0;
+            quadro();
+            return;
+        }
+        Point t = tela();
+        float cx = mapa.joyX * t.x, cy = mapa.joyY * t.y;
+        float raio = dp(mapa.joyRaio);
+        if (joyDevagar) raio *= mapa.joyForcaAndar / 100f;
+        else if (joyCorrendo) raio *= mapa.joyForcaCorrer / 100f;
+        float n = (float) Math.hypot(dx, dy);
+        float tx = limitar(cx + dx / n * raio, 2, t.x - 2), ty = limitar(cy + dy / n * raio, 2, t.y - 2);
+        if (dedoJoy == 0) {
+            // nasce no centro e anda logo em seguida: o jogo reconhece como analógico
+            dedoJoy = descer(cx, cy, 0);
+            quadro();
+        }
+        mover(dedoJoy, tx, ty);
+        quadro();
+    }
+
+    // ---------- mouse ----------
+    // Movimento do mouse no modo mira
+    void mouseMovido(float dx, float dy) {
+        if (!mira || overlay == null || overlay.hudEscondido() || overlay.editando()) return;
+        float kx = mapa.sensX / 100f, ky = mapa.sensY / 100f * (mapa.inverterY ? -1 : 1);
+        for (Mapa.Botao b : precisos) {
+            kx *= b.precisao / 100f;
+            ky *= b.precisao / 100f;
+        }
+        float mx = dx * kx, my = dy * ky;
+        Point t = tela();
+        float margem = dp(24);
+
+        // 1) habilidade: mira dentro do círculo do botão
+        for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
+            Mapa.Botao b = e.getKey();
+            Dedo d = dedos.get(e.getValue());
+            if (d == null || !b.tipo.equals("habilidade")) continue;
+            float cx = b.x * t.x, cy = b.y * t.y, r = dp(b.distancia);
+            float ox = d.x + mx - cx, oy = d.y + my - cy;
+            float n = (float) Math.hypot(ox, oy);
+            if (n > r) {
+                ox = ox / n * r;
+                oy = oy / n * r;
+            }
+            d.x = cx + ox;
+            d.y = cy + oy;
+            quadro();
+            return;
+        }
+        // 2) botão de atirar segurado com "seguir a mira"
+        for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
+            Mapa.Botao b = e.getKey();
+            Dedo d = dedos.get(e.getValue());
+            if (d == null || !b.segueMira) continue;
+            float nx = d.x + mx, ny = d.y + my;
+            if (nx < margem || ny < margem || nx > t.x - margem || ny > t.y - margem) {
+                // chegou na borda: levanta e desce de novo no botão, no mesmo quadro
+                soltar(e.getValue());
+                e.setValue(descer(b.x * t.x, b.y * t.y, 0));
+            } else {
+                d.x = nx;
+                d.y = ny;
+            }
+            quadro();
+            return;
+        }
+        // 3) vista normal
+        if (!mapa.vistaLigada) return;
+        float ox = mapa.vistaX * t.x, oy = mapa.vistaY * t.y;
+        Dedo d = dedos.get(dedoVista);
+        if (d == null) {
+            dedoVista = descer(ox, oy, 0);
+            quadro();
+            d = dedos.get(dedoVista);
+        }
+        float nx = d.x + mx, ny = d.y + my;
+        if (nx < Math.min(t.x * 0.35f, ox - dp(80)) || ny < margem || nx > t.x - margem || ny > t.y - margem) {
+            // perto da borda (ou do lado do analógico): troca de dedo no mesmo quadro, sem pausa
+            soltar(dedoVista);
+            dedoVista = descer(ox, oy, 0);
+            quadro();
+            mover(dedoVista, ox + mx, oy + my);
+        } else {
+            d.x = nx;
+            d.y = ny;
+        }
+        quadro();
+    }
+
+    // Botão esquerdo com a seta na tela: toque no lugar da seta (segurar e arrastar funciona)
+    void cliqueSeta(boolean baixo, float x, float y) {
+        soltar(dedoSeta);
+        dedoSeta = 0;
+        if (baixo) {
+            dedoSeta = descer(x, y, 0);
+        }
+        quadro();
+    }
+
+    void arrastarSeta(float x, float y) {
+        if (dedoSeta == 0) return;
+        mover(dedoSeta, x, y);
+        quadro();
+    }
+
+    void rolarSeta(float x, float y, boolean paraCima) {
+        deslizar(x, y, paraCima ? 1 : 0, dp(90), 90);
+    }
+
+    // ---------- toques ----------
+    private float limitar(float v, float min, float max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private int descer(float x, float y, long duracao) {
+        Dedo d = new Dedo();
+        d.x = x;
+        d.y = y;
+        if (duracao > 0) d.fim = SystemClock.uptimeMillis() + duracao;
+        int id = proximoId++;
+        dedos.put(id, d);
+        return id;
+    }
+
+    private void mover(int id, float x, float y) {
+        Dedo d = dedos.get(id);
+        if (d != null) {
+            d.x = x;
+            d.y = y;
+        }
+    }
+
+    private void soltar(Integer id) {
+        if (id == null) return;
+        Dedo d = dedos.get(id);
+        if (d != null) d.solto = true;
+    }
+
+    private void tocar(float x, float y, long duracao) {
+        duracao = Math.max(16, duracao);
+        if (!motorTurbo()) {
+            gesto(x, y, x, y, duracao);
+            return;
+        }
+        descer(x, y, duracao);
+        quadro();
+    }
+
+    // direção: 0 cima, 1 baixo, 2 esquerda, 3 direita
+    private void deslizar(float x, float y, int direcao, float distancia, long duracao) {
+        float fx = x + (direcao == 2 ? -distancia : direcao == 3 ? distancia : 0);
+        float fy = y + (direcao == 0 ? -distancia : direcao == 1 ? distancia : 0);
+        if (!motorTurbo()) {
+            gesto(x, y, fx, fy, duracao);
+            return;
+        }
+        final int id = descer(x, y, 0);
+        quadro();
+        final long inicio = SystemClock.uptimeMillis();
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!dedos.containsKey(id)) return;
+                float f = Math.min(1f, (SystemClock.uptimeMillis() - inicio) / (float) duracao);
+                mover(id, x + (fx - x) * f, y + (fy - y) * f);
+                quadro();
+                if (f < 1f) {
+                    handler.postDelayed(this, 8);
+                } else {
+                    soltar(id);
+                    quadro();
+                }
+            }
+        });
+    }
+
+    // Motor básico: um gesto por vez, pela acessibilidade
+    private void gesto(float x, float y, float fx, float fy, long duracao) {
+        Path p = new Path();
+        p.moveTo(Math.max(0, x), Math.max(0, y));
+        if (x != fx || y != fy) p.lineTo(Math.max(0, fx), Math.max(0, fy));
+        dispatchGesture(new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, Math.max(1, duracao)))
+                .build(), null, null);
+    }
+
+    private float cliqueX, cliqueY;
+    private long cliqueInicio;
+
+    // No motor básico o clique é enviado quando você solta (clique, toque longo ou arrasto)
+    void cliqueSetaBasico(boolean baixo, float x, float y) {
+        if (baixo) {
+            cliqueX = x;
+            cliqueY = y;
+            cliqueInicio = SystemClock.uptimeMillis();
+        } else {
+            gesto(cliqueX, cliqueY, x, y, Math.min(1500, SystemClock.uptimeMillis() - cliqueInicio + 30));
+        }
+    }
+
+    // Manda o estado de todos os dedos. Só agenda o relógio se algum toque tiver hora para acabar.
+    private void quadro() {
+        handler.removeCallbacks(relogio);
+        if (dedos.isEmpty()) return;
+        long agora = SystemClock.uptimeMillis();
+        long proximo = Long.MAX_VALUE;
+        for (Dedo d : dedos.values()) {
+            if (d.fim > 0 && agora >= d.fim) d.solto = true;
+        }
+        StringBuilder corpo = new StringBuilder();
+        List<Integer> liberar = new ArrayList<>();
+        int n = 0;
+        Iterator<Dedo> it = dedos.values().iterator();
+        while (it.hasNext()) {
+            Dedo d = it.next();
+            if (d.solto) {
+                if (d.slot >= 0) liberar.add(d.slot);
+                it.remove();
+                continue;
+            }
+            if (d.slot < 0) {
+                for (int i = 0; i < slotUsado.length && d.slot < 0; i++) {
+                    if (!slotUsado[i]) {
+                        slotUsado[i] = true;
+                        d.slot = i;
+                    }
+                }
+                if (d.slot < 0) continue;
+            }
+            if (d.fim > 0) proximo = Math.min(proximo, d.fim);
+            corpo.append(' ').append(d.slot).append(' ').append(d.x + origemX).append(' ').append(d.y + origemY);
+            n++;
+        }
+        // o número só é liberado depois do quadro, para o dedo novo não repetir o do que saiu
+        for (int s : liberar) slotUsado[s] = false;
+        String q = "F " + n + corpo;
+        if (!q.equals(ultimoQuadro) && escrever(q + "\n")) ultimoQuadro = q;
+        if (proximo != Long.MAX_VALUE) handler.postDelayed(relogio, Math.max(1, proximo - agora));
+    }
+
+    // ---------- injetor (Shizuku) ----------
+    private void prepararInjetor() {
+        long agora = SystemClock.uptimeMillis();
+        if (escritor != null || preparando || agora - ultimaTentativa < 2000) return;
+        ultimaTentativa = agora;
+        preparando = true;
+        final String apk = getApplicationInfo().sourceDir;
+        new Thread(() -> {
+            try {
+                if (Nucleo.pronto()) {
+                    Process p = Nucleo.abrirProcesso(
+                            "CLASSPATH=" + apk + " app_process /system/bin com.meuapp.ajustes.InjetorToque");
+                    shell = p;
+                    escritor = new BufferedWriter(new OutputStreamWriter(p.getOutputStream()));
+                }
+            } catch (Exception erro) {
+                escritor = null;
+            } finally {
+                preparando = false;
+            }
+        }, "injetor").start();
+    }
+
+    private boolean escrever(final String s) {
+        final BufferedWriter w = escritor;
+        if (w == null) {
+            if (overlay != null && motorTurbo()) prepararInjetor();
+            return false;
+        }
+        fila.execute(() -> {
+            try {
+                w.write(s);
+                w.flush();
+            } catch (IOException erro) {
+                // caiu: o próximo toque abre de novo
+                escritor = null;
+                handler.post(() -> ultimoQuadro = "F 0");
+            }
+        });
+        return true;
+    }
+
+    private void desligarInjetor() {
+        final BufferedWriter w = escritor;
+        final Process p = shell;
+        escritor = null;
+        shell = null;
+        ultimoQuadro = "F 0";
+        ultimaTentativa = 0;
+        for (int i = 0; i < slotUsado.length; i++) slotUsado[i] = false;
+        dedos.clear();
+        if (w == null) return;
+        fila.execute(() -> {
+            try {
+                w.write("F 0\n");
+                w.close();   // o injetor termina sozinho: nada fica rodando depois do jogo
+                if (p != null) p.waitFor();
+            } catch (Exception ignorado) {
+            }
+        });
+    }
+
+    // ---------- abrir e fechar junto com o jogo ----------
+    private final Runnable fecharDepois = this::fecharOverlay;
+
+    private boolean ehTelaInicial(String p) {
+        ResolveInfo r = getPackageManager().resolveActivity(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0);
+        return r != null && r.activityInfo != null && p.equals(r.activityInfo.packageName);
+    }
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent ev) {
+        if (prefs == null || ev.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || ev.getPackageName() == null) return;
+        String p = ev.getPackageName().toString();
+        if (overlay == null) {
+            // abre sozinho quando um jogo marcado para isso aparece
+            if (prefs.getBoolean("auto_" + p, false)) abrirOverlay(p);
+            return;
+        }
+        if (p.equals(pacote)) {
+            handler.removeCallbacks(fecharDepois);
+            return;
+        }
+        boolean nossaTela = p.equals(getPackageName())
+                && String.valueOf(ev.getClassName()).endsWith("MainActivity");
+        if (nossaTela || ehTelaInicial(p)) {
+            handler.removeCallbacks(fecharDepois);
+            handler.postDelayed(fecharDepois, 900);
+        } else if (!p.equals(getPackageName()) && !p.contains("systemui") && !p.contains("inputmethod")
+                && !p.contains("honeyboard") && getPackageManager().getLaunchIntentForPackage(p) != null) {
+            // outro app na frente por mais de 4 s (aviso ou pop-up rápido não fecha)
+            handler.removeCallbacks(fecharDepois);
+            handler.postDelayed(fecharDepois, 4000);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        if (overlay != null) {
+            soltarTudo();
+            handler.postDelayed(() -> {
+                if (overlay != null) overlay.reposicionar();
+            }, 250);
+        }
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        fecharOverlay();
+        ativo = null;
+        return super.onUnbind(intent);
+    }
+
+    @Override
+    public void onInterrupt() {
+        soltarTudo();
+    }
+}
