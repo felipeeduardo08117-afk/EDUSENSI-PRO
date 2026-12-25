@@ -185,6 +185,14 @@ final class Estilo {
                     c.drawLine(6, 10, 18, 10, p);
                     c.drawLine(12, 2, 12, 10, p);
                     break;
+                case "grafico":    // linha de gráfico
+                    traco(1.8f);
+                    c.drawLine(3, 3, 3, 21, p);
+                    c.drawLine(3, 21, 21, 21, p);
+                    c.drawLine(5, 17, 10, 10, p);
+                    c.drawLine(10, 10, 14, 14, p);
+                    c.drawLine(14, 14, 20, 6, p);
+                    break;
                 case "casa":
                     traco(1.8f);
                     a.moveTo(3, 11);
