@@ -48,6 +48,7 @@ public class MapeadorService extends AccessibilityService {
     // ---------- dedos na tela ----------
     private static class Dedo {
         float x, y;
+        long inicio;         // quando desceu na tela
         long fim;            // 0 = fica até soltar
         boolean solto;
         int slot = -1;
@@ -293,19 +294,32 @@ public class MapeadorService extends AccessibilityService {
                 acao = () -> tocar(x, y, b.duracao);
         }
         agendados.put(b, acao);
-        handler.postDelayed(acao, b.atraso);
+        // sem atraso, o toque sai na mesma hora: um clique rápido não se perde e segurar não tem intervalo
+        if (b.atraso <= 0) acao.run();
+        else handler.postDelayed(acao, b.atraso);
     }
 
     private void largar(Mapa.Botao b) {
         if (!b.tipo.equals("alternar")) precisos.remove(b);
         if (b.tipo.equals("turbo") || b.tipo.equals("segurar") || b.tipo.equals("habilidade")) cancelar(b);
         if (b.tipo.equals("segurar") || b.tipo.equals("habilidade")) {
-            soltar(preso.remove(b));
+            soltarComMinimo(preso.remove(b), b.duracao);
             quadro();
         } else if (b.tipo.equals("soltar")) {
             Point t = tela();
             tocar(b.x * t.x, b.y * t.y, b.duracao);
         }
+    }
+
+    // Clique rápido num botão de segurar: o dedo fica o mínimo para o jogo enxergar o toque.
+    // Quem segura a tecla não sente nada: solta na hora em que a tecla sobe.
+    private void soltarComMinimo(Integer id, int minimo) {
+        if (id == null) return;
+        Dedo d = dedos.get(id);
+        if (d == null) return;
+        long fim = d.inicio + Math.max(30, minimo);
+        if (SystemClock.uptimeMillis() >= fim) d.solto = true;
+        else d.fim = fim;
     }
 
     private void cancelar(Mapa.Botao b) {
@@ -365,7 +379,7 @@ public class MapeadorService extends AccessibilityService {
     // Movimento do mouse no modo mira
     void mouseMovido(float dx, float dy) {
         if (!mira || overlay == null || overlay.hudEscondido() || overlay.editando()) return;
-        float kx = mapa.sensX / 100f, ky = mapa.sensY / 100f * (mapa.inverterY ? -1 : 1);
+        float kx = mapa.sensX / 500f, ky = mapa.sensY / 500f * (mapa.inverterY ? -1 : 1);
         for (Mapa.Botao b : precisos) {
             kx *= b.precisao / 100f;
             ky *= b.precisao / 100f;
@@ -458,6 +472,7 @@ public class MapeadorService extends AccessibilityService {
 
     private int descer(float x, float y, long duracao) {
         Dedo d = new Dedo();
+        d.inicio = SystemClock.uptimeMillis();
         d.x = x;
         d.y = y;
         if (duracao > 0) d.fim = SystemClock.uptimeMillis() + duracao;
