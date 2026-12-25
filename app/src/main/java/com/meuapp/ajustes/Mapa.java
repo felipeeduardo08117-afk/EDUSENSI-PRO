@@ -109,7 +109,7 @@ final class Mapa {
                     .put("jc", joyCorrer).put("jn", joyAndar).put("jfc", joyForcaCorrer).put("jfa", joyForcaAndar);
             o.put("vista", vistaLigada).put("vx", vistaX).put("vy", vistaY)
                     .put("svx", sensX).put("svy", sensY).put("iy", inverterY)
-                    .put("mv", 2).put("ag", alfaGeral).put("tg", tamGeral);
+                    .put("mv", 3).put("ag", alfaGeral).put("tg", tamGeral);
             return o.toString();
         } catch (Exception erro) {
             return "{}";
@@ -149,6 +149,10 @@ final class Mapa {
             }
             // 500 era o padrão antigo (rápido demais): vira 300
             if (!o.has("mv") && m.sensX == 500 && m.sensY == 500) m.sensX = m.sensY = 300;
+            // antes o botão de atirar levantava o dedo da vista a cada tiro: agora vem desligado
+            if (o.optInt("mv", 0) < 3) {
+                for (Botao b : m.botoes) b.segueMira = false;
+            }
             m.alfaGeral = o.optInt("ag", m.alfaGeral);
             m.tamGeral = o.optInt("tg", m.tamGeral);
             m.inverterY = o.optBoolean("iy", false);
