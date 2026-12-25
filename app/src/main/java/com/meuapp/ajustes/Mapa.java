@@ -35,7 +35,7 @@ final class Mapa {
         String nome = "";
         int tecla = 0;
         float x = 0.5f, y = 0.5f;
-        int duracao = 60, atraso = 0, intervalo = 80;
+        int duracao = 0, atraso = 0, intervalo = 80;
         int direcao = 0, distancia = 120;   // distância em dp (deslizar e habilidade)
         int precisao = 100;                 // % da sensibilidade da vista enquanto estiver ativo
         int tamanho = 46, alfa = 70;
@@ -46,7 +46,7 @@ final class Mapa {
             o.put("tipo", tipo).put("nome", nome).put("tecla", tecla).put("x", x).put("y", y)
                     .put("duracao", duracao).put("atraso", atraso).put("intervalo", intervalo)
                     .put("direcao", direcao).put("distancia", distancia).put("precisao", precisao)
-                    .put("tamanho", tamanho).put("alfa", alfa).put("segueMira", segueMira);
+                    .put("tamanho", tamanho).put("alfa", alfa).put("segueMira", segueMira).put("v", 2);
             return o;
         }
 
@@ -57,7 +57,8 @@ final class Mapa {
             b.tecla = o.optInt("tecla", 0);
             b.x = (float) o.optDouble("x", 0.5);
             b.y = (float) o.optDouble("y", 0.5);
-            b.duracao = o.optInt("duracao", 60);
+            b.duracao = o.optInt("duracao", 0);
+            if (!o.has("v") && b.duracao == 60) b.duracao = 0;   // perfis da versão anterior
             b.atraso = o.optInt("atraso", 0);
             b.intervalo = Math.max(30, o.optInt("intervalo", 80));
             b.direcao = o.optInt("direcao", 0);
@@ -83,7 +84,7 @@ final class Mapa {
     // Vista (câmera)
     boolean vistaLigada = false;
     float vistaX = 0.70f, vistaY = 0.45f;
-    int sensX = 100, sensY = 100;           // % do movimento do mouse
+    int sensX = 500, sensY = 500;           // 1 a 1000 (500 = o dedo anda o mesmo que o mouse)
     boolean inverterY = false;
 
     String texto() {
@@ -96,7 +97,7 @@ final class Mapa {
                     .put("jw", joyTeclas[0]).put("ja", joyTeclas[1]).put("js", joyTeclas[2]).put("jd", joyTeclas[3])
                     .put("jc", joyCorrer).put("jn", joyAndar).put("jfc", joyForcaCorrer).put("jfa", joyForcaAndar);
             o.put("vista", vistaLigada).put("vx", vistaX).put("vy", vistaY)
-                    .put("sx", sensX).put("sy", sensY).put("iy", inverterY);
+                    .put("svx", sensX).put("svy", sensY).put("iy", inverterY);
             return o.toString();
         } catch (Exception erro) {
             return "{}";
@@ -126,8 +127,9 @@ final class Mapa {
             m.vistaLigada = o.optBoolean("vista", false);
             m.vistaX = (float) o.optDouble("vx", m.vistaX);
             m.vistaY = (float) o.optDouble("vy", m.vistaY);
-            m.sensX = o.optInt("sx", 100);
-            m.sensY = o.optInt("sy", 100);
+            // "sx" era a porcentagem da versão anterior
+            m.sensX = o.optInt("svx", Math.min(1000, o.optInt("sx", 100) * 5));
+            m.sensY = o.optInt("svy", Math.min(1000, o.optInt("sy", 100) * 5));
             m.inverterY = o.optBoolean("iy", false);
         } catch (Exception erro) {
             // perfil vazio ou estragado: começa do zero
