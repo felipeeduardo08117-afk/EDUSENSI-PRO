@@ -58,6 +58,8 @@ final class MapeadorOverlay {
     private Mapa.Botao selecionado;          // botão aberto no editor
     private Object ultimoToque;              // para reconhecer dois toques no mesmo botão
     private long ultimoToqueHora;
+    private View botaoCancelar;              // aparece enquanto espera a tecla
+    private int engolirSoltar;               // botão do mouse que acabou de ser escolhido
     private IntConsumer esperando;           // espera a próxima tecla
     private String esperandoTitulo;
     private float setaX, setaY;
@@ -226,6 +228,19 @@ final class MapeadorOverlay {
         preencher();
     }
 
+    void cancelarEscolha() {
+        esperando = null;
+        preencher();
+    }
+
+    // a seta está em cima desta peça do menu?
+    private boolean setaSobre(View v) {
+        if (v == null || !v.isAttachedToWindow()) return false;
+        int[] p = new int[2];
+        v.getLocationOnScreen(p);
+        return setaX >= p[0] && setaX <= p[0] + v.getWidth() && setaY >= p[1] && setaY <= p[1] + v.getHeight();
+    }
+
     void alternarIcone() {
         boolean v = icone.getVisibility() != View.VISIBLE;
         icone.setVisibility(v ? View.VISIBLE : View.GONE);
@@ -310,7 +325,9 @@ final class MapeadorOverlay {
         if (acao == MotionEvent.ACTION_SCROLL) {
             float v = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
             if (v == 0) return;
-            if (!s.mira()) {
+            if (menuAberto && esperando != null) {
+                teclaEscolhida(v > 0 ? Mapa.RODA_CIMA : Mapa.RODA_BAIXO);
+            } else if (!s.mira()) {
                 if (menuAberto) {
                     if (rolagem != null) rolagem.smoothScrollBy(0, v > 0 ? -dp(70) : dp(70));
                     return;
@@ -345,9 +362,16 @@ final class MapeadorOverlay {
     }
 
     private void botaoMouse(int cod, boolean baixo) {
-        // escolhendo tecla: qualquer botão que não seja o esquerdo já vale (o esquerdo clica no menu)
-        if (menuAberto && esperando != null && cod != Mapa.MOUSE_E) {
-            if (baixo) teclaEscolhida(cod);
+        if (!baixo && cod == engolirSoltar) {
+            engolirSoltar = 0;
+            return;
+        }
+        // escolhendo tecla: qualquer botão vale (o esquerdo em cima de "Cancelar" só clica)
+        if (menuAberto && esperando != null && !(cod == Mapa.MOUSE_E && setaSobre(botaoCancelar))) {
+            if (baixo) {
+                engolirSoltar = cod;
+                teclaEscolhida(cod);
+            }
             return;
         }
         boolean troca = cod == s.prefs.getInt("tecla_suspender", android.view.KeyEvent.KEYCODE_GRAVE);
@@ -421,14 +445,14 @@ final class MapeadorOverlay {
         boolean nova = false;
         if (m.joyLigado) {
             nova |= posicionar("joy", usadas, new Analogico(), m.joyX, m.joyY,
-                    dp(Math.max(m.joyRaio, arrastando() ? m.joyRaio + m.joyExtra : 0)) * 2 + dp(16), 75,
+                    dp(Math.max(m.joyRaio, arrastando() ? m.joyRaio + m.joyExtra : 0)) * 2 + dp(16), m.alfaGeral,
                     (x, y) -> {
                         m.joyX = x;
                         m.joyY = y;
                     }, () -> doisToques("joy", null, "andar"));
         }
         if (m.vistaLigada) {
-            nova |= posicionar("vista", usadas, bolha("VISTA", false), m.vistaX, m.vistaY, dp(58), 45, (x, y) -> {
+            nova |= posicionar("vista", usadas, bolha("VISTA", false), m.vistaX, m.vistaY, dp(58), m.alfaGeral, (x, y) -> {
                 m.vistaX = x;
                 m.vistaY = y;
             }, () -> doisToques("vista", null, "vista"));
@@ -943,19 +967,19 @@ final class MapeadorOverlay {
     }
 
     private void paginaEsperar(LinearLayout l) {
-        nota(l, "Aperte a tecla no teclado, ou um botão do mouse (para o esquerdo, toque em Esquerdo).");
-        linha(l, botao("Esquerdo", false, () -> teclaEscolhida(Mapa.MOUSE_E)),
-                botao("Direito", false, () -> teclaEscolhida(Mapa.MOUSE_D)),
-                botao("Meio", false, () -> teclaEscolhida(Mapa.MOUSE_MEIO)),
-                botao("Lateral 4", false, () -> teclaEscolhida(Mapa.MOUSE_4)));
-        linha(l, botao("Lateral 5", false, () -> teclaEscolhida(Mapa.MOUSE_5)),
-                botao("Roda ↑", false, () -> teclaEscolhida(Mapa.RODA_CIMA)),
-                botao("Roda ↓", false, () -> teclaEscolhida(Mapa.RODA_BAIXO)),
-                botao("Sem tecla", false, () -> teclaEscolhida(0)));
-        linha(l, botao("Cancelar", false, () -> {
-            esperando = null;
-            preencher();
-        }));
+        TextView t = Estilo.texto(c, "⌨  Aperte a tecla desejada  🖱", 18, Estilo.TEXTO, true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(4), dp(22), dp(4), dp(6));
+        l.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        TextView sub = Estilo.texto(c, "Qualquer tecla do teclado ou botão do mouse", 11, Estilo.SUB, false);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(dp(4), 0, dp(4), dp(18));
+        l.addView(sub, new LinearLayout.LayoutParams(-1, -2));
+        TextView cancelar = botao("Cancelar", false, this::cancelarEscolha);
+        botaoCancelar = cancelar;
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(130), -2);
+        p.gravity = Gravity.CENTER_HORIZONTAL;
+        l.addView(cancelar, p);
     }
 
     // ---------- ícone do teclado ----------
@@ -980,9 +1004,11 @@ final class MapeadorOverlay {
 
     // primeiro a tecla; o botão nasce no meio e os ajustes ficam nos dois toques
     private void novoBotao() {
-        pedirTecla("Novo botão: aperte a tecla", k -> {
+        pedirTecla("Novo botão", k -> {
             Mapa.Botao b = new Mapa.Botao();
             b.tecla = k;
+            b.tamanho = s.mapa.tamGeral;
+            b.alfa = s.mapa.alfaGeral;
             if (k == Mapa.MOUSE_E) {   // botão de atirar: clica, segura e mira
                 b.tipo = "segurar";
                 b.segueMira = true;
@@ -998,7 +1024,7 @@ final class MapeadorOverlay {
 
     private void paginaBotoes(LinearLayout l) {
         linha(l, botao("+ Adicionar botão", true, this::novoBotao));
-        nota(l, "1. Aperte a tecla (para atirar, toque em Esquerdo).\n2. Arraste o botão até o lugar.\n"
+        nota(l, "1. Aperte a tecla desejada (botão esquerdo = atirar).\n2. Arraste o botão até o lugar.\n"
                 + "3. Toque 2 vezes nele para escolher toque, segurar, mira...");
     }
 
@@ -1116,7 +1142,7 @@ final class MapeadorOverlay {
     }
 
     private TextView botaoSuspender() {
-        return botao("Tecla para suspender (seta ⇄ mira): " + Mapa.nomeTecla(s.prefs.getInt("tecla_suspender",
+        return botao("Tecla de suspensão: " + Mapa.nomeTecla(s.prefs.getInt("tecla_suspender",
                         android.view.KeyEvent.KEYCODE_GRAVE)) + "  (trocar)", true,
                 () -> pedirTecla("Tecla que troca entre seta e mira", k -> {
                     if (k == Mapa.MOUSE_E) aviso("O botão esquerdo é o clique da seta: escolha outro");
@@ -1126,16 +1152,16 @@ final class MapeadorOverlay {
 
     private void paginaVista(LinearLayout l) {
         Mapa m = s.mapa;
+        linha(l, chave("Vista (o mouse gira a câmera)", m.vistaLigada, () -> m.vistaLigada = !m.vistaLigada));
         linha(l, botaoSuspender(),
                 chave("Só enquanto segura", s.prefs.getBoolean("suspender_segurando", false),
                         () -> s.prefs.edit().putBoolean("suspender_segurando",
                                 !s.prefs.getBoolean("suspender_segurando", false)).apply()));
-        linha(l, chave("Vista (o mouse gira a câmera)", m.vistaLigada, () -> m.vistaLigada = !m.vistaLigada));
         if (!m.vistaLigada) return;
         nota(l, "Deixe o círculo VISTA numa área livre do lado direito. A seta reaparece em cima dele.");
         passo(l, "Sensibilidade X (para os lados)", () -> m.sensX, v -> m.sensX = v, 1, 1000, 1, 25, "");
         passo(l, "Sensibilidade Y (cima e baixo)", () -> m.sensY, v -> m.sensY = v, 1, 1000, 1, 25, "");
-        nota(l, "100 é bem lento, 500 é igual ao mouse, 1000 é bem rápido.");
+        nota(l, "300 é o padrão. 100 é bem lento, 1000 é bem rápido.");
         linha(l, chave("Inverter cima e baixo", m.inverterY, () -> m.inverterY = !m.inverterY));
         ajusteFino(l, (dx, dy) -> {
             m.vistaX = limite(m.vistaX + dx / (float) camada.getWidth());
@@ -1196,10 +1222,6 @@ final class MapeadorOverlay {
 
     // ---------- ícone do mouse ----------
     private void paginaMouse(LinearLayout l) {
-        linha(l, botaoSuspender(),
-                chave("Só enquanto segura", s.prefs.getBoolean("suspender_segurando", false),
-                        () -> s.prefs.edit().putBoolean("suspender_segurando",
-                                !s.prefs.getBoolean("suspender_segurando", false)).apply()));
         passo(l, "Velocidade da seta", () -> s.prefs.getInt("seta_vel", 130),
                 v -> s.prefs.edit().putInt("seta_vel", v).apply(), 10, 1000, 1, 25, "");
         passo(l, "Tamanho da seta", () -> s.prefs.getInt("seta_tam", 22),
@@ -1235,6 +1257,16 @@ final class MapeadorOverlay {
     }
 
     private void paginaAjustes(LinearLayout l) {
+        Mapa m = s.mapa;
+        nota(l, "Todos os botões de uma vez (visibilidade 0 = invisível):");
+        passo(l, "Visibilidade dos botões", () -> m.alfaGeral, v -> {
+            m.alfaGeral = v;
+            for (Mapa.Botao b : m.botoes) b.alfa = v;
+        }, 0, 100, 5, 0, "%");
+        passo(l, "Tamanho dos botões", () -> m.tamGeral, v -> {
+            m.tamGeral = v;
+            for (Mapa.Botao b : m.botoes) b.tamanho = v;
+        }, 28, 110, 2, 0, "");
         linha(l, chave("Contador de FPS", s.prefs.getBoolean("fps_on", false), () -> {
                     s.prefs.edit().putBoolean("fps_on", !s.prefs.getBoolean("fps_on", false)).apply();
                     contador();
