@@ -17,12 +17,15 @@ final class Mapa {
     static final int MOUSE_E = 90001, MOUSE_D = 90002, MOUSE_MEIO = 90003,
             MOUSE_4 = 90004, MOUSE_5 = 90005, RODA_CIMA = 90006, RODA_BAIXO = 90007;
 
-    static final String[] TIPOS = {"toque", "segurar", "alternar", "turbo", "duplo", "soltar", "deslizar", "habilidade"};
-    static final String[] NOMES_TIPOS = {"Toque", "Segurar", "Liga/Desliga", "Turbo", "Toque duplo",
-            "Ao soltar", "Deslizar", "Habilidade"};
+    static final String[] TIPOS = {"toque", "segurar", "mira", "alternar", "turbo", "duplo",
+            "soltar", "deslizar", "habilidade"};
+    static final String[] NOMES_TIPOS = {"Toque", "Segurar", "Mira (abre/fecha)", "Liga/Desliga", "Turbo",
+            "Toque duplo", "Ao soltar", "Deslizar", "Habilidade"};
     static final String[] AJUDA_TIPOS = {
             "Um toque quando você aperta a tecla.",
-            "Fica apertado enquanto você segura a tecla.",
+            "Clique rápido dá um toque; segurando, o dedo fica apertado até você soltar.",
+            "Toca ao apertar (abre a mira). Se você segurou, toca de novo ao soltar (fecha). "
+                    + "Clique rápido deixa aberta.",
             "Aperta uma vez para prender, aperta de novo para soltar.",
             "Repete o toque enquanto você segura.",
             "Dois toques rápidos.",
@@ -36,6 +39,7 @@ final class Mapa {
         int tecla = 0;
         float x = 0.5f, y = 0.5f;
         int duracao = 0, atraso = 0, intervalo = 80;
+        int tempoMira = 240;                // "mira": segurando mais que isso, toca de novo ao soltar
         int direcao = 0, distancia = 120;   // distância em dp (deslizar e habilidade)
         int precisao = 100;                 // % da sensibilidade da vista enquanto estiver ativo
         int tamanho = 46, alfa = 70;
@@ -46,7 +50,7 @@ final class Mapa {
             o.put("tipo", tipo).put("nome", nome).put("tecla", tecla).put("x", x).put("y", y)
                     .put("duracao", duracao).put("atraso", atraso).put("intervalo", intervalo)
                     .put("direcao", direcao).put("distancia", distancia).put("precisao", precisao)
-                    .put("tamanho", tamanho).put("alfa", alfa).put("segueMira", segueMira).put("v", 2);
+                    .put("tamanho", tamanho).put("alfa", alfa).put("segueMira", segueMira).put("tm", tempoMira).put("v", 2);
             return o;
         }
 
@@ -67,6 +71,7 @@ final class Mapa {
             b.tamanho = o.optInt("tamanho", 46);
             b.alfa = o.optInt("alfa", 70);
             b.segueMira = o.optBoolean("segueMira", false);
+            b.tempoMira = o.optInt("tm", 240);
             return b;
         }
     }
@@ -76,7 +81,8 @@ final class Mapa {
     // Analógico (andar)
     boolean joyLigado = false;
     float joyX = 0.17f, joyY = 0.70f;
-    int joyRaio = 70;                       // dp
+    int joyRaio = 70;                       // dp (tamanho do círculo)
+    int joyExtra = 0;                       // alcance do toque = joyRaio + joyExtra
     final int[] joyTeclas = {KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_D};
     int joyCorrer = KeyEvent.KEYCODE_SHIFT_LEFT, joyAndar = 0;
     int joyForcaCorrer = 170, joyForcaAndar = 45;   // % do raio
@@ -93,7 +99,7 @@ final class Mapa {
             JSONArray a = new JSONArray();
             for (Botao b : botoes) a.put(b.json());
             o.put("botoes", a);
-            o.put("joy", joyLigado).put("jx", joyX).put("jy", joyY).put("jr", joyRaio)
+            o.put("joy", joyLigado).put("jx", joyX).put("jy", joyY).put("jr", joyRaio).put("je", joyExtra)
                     .put("jw", joyTeclas[0]).put("ja", joyTeclas[1]).put("js", joyTeclas[2]).put("jd", joyTeclas[3])
                     .put("jc", joyCorrer).put("jn", joyAndar).put("jfc", joyForcaCorrer).put("jfa", joyForcaAndar);
             o.put("vista", vistaLigada).put("vx", vistaX).put("vy", vistaY)
@@ -116,6 +122,7 @@ final class Mapa {
             m.joyX = (float) o.optDouble("jx", m.joyX);
             m.joyY = (float) o.optDouble("jy", m.joyY);
             m.joyRaio = o.optInt("jr", m.joyRaio);
+            m.joyExtra = o.optInt("je", 0);
             m.joyTeclas[0] = o.optInt("jw", m.joyTeclas[0]);
             m.joyTeclas[1] = o.optInt("ja", m.joyTeclas[1]);
             m.joyTeclas[2] = o.optInt("js", m.joyTeclas[2]);
