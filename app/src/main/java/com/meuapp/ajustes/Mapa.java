@@ -90,7 +90,8 @@ final class Mapa {
     // Vista (câmera)
     boolean vistaLigada = false;
     float vistaX = 0.70f, vistaY = 0.45f;
-    int sensX = 500, sensY = 500;           // 1 a 1000 (500 = o dedo anda o mesmo que o mouse)
+    int sensX = 300, sensY = 300;           // 1 a 1000 (500 = o dedo anda o mesmo que o mouse)
+    int alfaGeral = 70, tamGeral = 46;      // visibilidade e tamanho aplicados a todos os botões
     boolean inverterY = false;
 
     String texto() {
@@ -103,7 +104,8 @@ final class Mapa {
                     .put("jw", joyTeclas[0]).put("ja", joyTeclas[1]).put("js", joyTeclas[2]).put("jd", joyTeclas[3])
                     .put("jc", joyCorrer).put("jn", joyAndar).put("jfc", joyForcaCorrer).put("jfa", joyForcaAndar);
             o.put("vista", vistaLigada).put("vx", vistaX).put("vy", vistaY)
-                    .put("svx", sensX).put("svy", sensY).put("iy", inverterY);
+                    .put("svx", sensX).put("svy", sensY).put("iy", inverterY)
+                    .put("mv", 2).put("ag", alfaGeral).put("tg", tamGeral);
             return o.toString();
         } catch (Exception erro) {
             return "{}";
@@ -134,9 +136,17 @@ final class Mapa {
             m.vistaLigada = o.optBoolean("vista", false);
             m.vistaX = (float) o.optDouble("vx", m.vistaX);
             m.vistaY = (float) o.optDouble("vy", m.vistaY);
-            // "sx" era a porcentagem da versão anterior
-            m.sensX = o.optInt("svx", Math.min(1000, o.optInt("sx", 100) * 5));
-            m.sensY = o.optInt("svy", Math.min(1000, o.optInt("sy", 100) * 5));
+            if (o.has("svx")) {
+                m.sensX = o.optInt("svx", m.sensX);
+                m.sensY = o.optInt("svy", m.sensY);
+            } else if (o.has("sx")) {   // porcentagem de uma versão anterior
+                m.sensX = Math.min(1000, o.optInt("sx", 60) * 5);
+                m.sensY = Math.min(1000, o.optInt("sy", 60) * 5);
+            }
+            // 500 era o padrão antigo (rápido demais): vira 300
+            if (!o.has("mv") && m.sensX == 500 && m.sensY == 500) m.sensX = m.sensY = 300;
+            m.alfaGeral = o.optInt("ag", m.alfaGeral);
+            m.tamGeral = o.optInt("tg", m.tamGeral);
             m.inverterY = o.optBoolean("iy", false);
         } catch (Exception erro) {
             // perfil vazio ou estragado: começa do zero
