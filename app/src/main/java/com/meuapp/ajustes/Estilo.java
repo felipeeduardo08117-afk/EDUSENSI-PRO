@@ -179,6 +179,27 @@ final class Estilo {
                     a.close();
                     c.drawPath(a, p);
                     break;
+                case "mouse":
+                    traco(1.8f);
+                    c.drawRoundRect(new RectF(6, 2, 18, 22), 6, 6, p);
+                    c.drawLine(6, 10, 18, 10, p);
+                    c.drawLine(12, 2, 12, 10, p);
+                    break;
+                case "casa":
+                    traco(1.8f);
+                    a.moveTo(3, 11);
+                    a.lineTo(12, 3);
+                    a.lineTo(21, 11);
+                    a.moveTo(5.5f, 10);
+                    a.lineTo(5.5f, 21);
+                    a.lineTo(18.5f, 21);
+                    a.lineTo(18.5f, 10);
+                    a.moveTo(10, 21);
+                    a.lineTo(10, 15);
+                    a.lineTo(14, 15);
+                    a.lineTo(14, 21);
+                    c.drawPath(a, p);
+                    break;
                 default:           // engrenagem
                     traco(3f);
                     for (int i = 0; i < 8; i++) {
