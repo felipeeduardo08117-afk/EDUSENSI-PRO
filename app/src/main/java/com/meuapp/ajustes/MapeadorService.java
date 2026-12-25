@@ -80,10 +80,9 @@ public class MapeadorService extends AccessibilityService {
     private float restoVistaX, restoVistaY;
     // troca do dedo da vista em etapas, para o jogo enxergar cada uma num quadro dele
     private static final int LIVRE = 0, LEVANTAR = 1, DESCER = 2, VOLTAR = 3;
-    private static final long QUADRO_JOGO = 20;   // ms
+    private static final long QUADRO_JOGO = 17;   // ms (um quadro a 60 FPS)
     private int faseVista = LIVRE;
     private float guardaX, guardaY;               // movimento que chegou durante a troca
-    private long ultimoMovimento;
     private final Runnable etapa = this::etapaVista;
     private final Runnable descansar = this::recentrarVista;
     private boolean mira = false;       // false = seta na tela; true = mouse controla a vista
@@ -604,11 +603,10 @@ public class MapeadorService extends AccessibilityService {
         aplicarVista(mx, my);
     }
 
-    // área onde o dedo da vista pode andar: longe das bordas do celular
+    // o dedo da vista usa a tela inteira: só uma margem pequena para não sair dela
     private float[] areaVista(Point t) {
-        float ox = mapa.vistaX * t.x, oy = mapa.vistaY * t.y;
-        return new float[]{Math.min(t.x * 0.25f, ox - dp(60)), Math.min(t.y * 0.12f, oy - dp(60)),
-                Math.max(t.x * 0.90f, ox + dp(60)), Math.max(t.y * 0.88f, oy + dp(60))};
+        float margem = dp(14);
+        return new float[]{margem, margem, t.x - margem, t.y - margem};
     }
 
     private void aplicarVista(float mx, float my) {
@@ -621,19 +619,6 @@ public class MapeadorService extends AccessibilityService {
             etapaVista();
             return;
         }
-        // limite de giro rápido (opcional): alturas de tela por segundo
-        float[] limites = {0f, 6f, 4f, 2.5f};
-        float limite = limites[Math.max(0, Math.min(3, prefs.getInt("giro_limite", 0)))];
-        long agora = SystemClock.uptimeMillis();
-        if (limite > 0) {
-            float maximo = limite * t.y * Math.max(4, Math.min(16, agora - ultimoMovimento)) / 1000f;
-            float n = (float) Math.hypot(mx, my);
-            if (n > maximo) {
-                mx *= maximo / n;
-                my *= maximo / n;
-            }
-        }
-        ultimoMovimento = agora;
         float[] a = areaVista(t);
         float cabe = 1f;   // quanto deste movimento cabe antes da borda da área
         if (mx > 0) cabe = Math.min(cabe, (a[2] - d.x) / mx);
@@ -686,7 +671,7 @@ public class MapeadorService extends AccessibilityService {
         Dedo d = dedos.get(dedoVista);
         if (d == null || overlay == null || !mira || faseVista != LIVRE) return;
         Point t = tela();
-        if (Math.abs(d.x - mapa.vistaX * t.x) < t.x * 0.08f && Math.abs(d.y - mapa.vistaY * t.y) < t.y * 0.12f) return;
+        if (Math.abs(d.x - mapa.vistaX * t.x) < t.x * 0.2f && Math.abs(d.y - mapa.vistaY * t.y) < t.y * 0.25f) return;
         faseVista = LEVANTAR;
         etapaVista();
     }
