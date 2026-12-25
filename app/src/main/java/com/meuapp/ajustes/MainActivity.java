@@ -19,6 +19,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -113,9 +114,44 @@ public class MainActivity extends Activity {
         if (b != null) aba = b.getString("aba", "jogos");
         lerApps();
         montarTela();
+        if (b == null) abertura();
         Shizuku.addBinderReceivedListenerSticky(ligou);
         Shizuku.addBinderDeadListener(caiu);
         Shizuku.addRequestPermissionResultListener(resposta);
+    }
+
+    // Tela de carregamento: fundo listrado animado, ícone e barra
+    private void abertura() {
+        FrameLayout tela = new FrameLayout(this);
+        tela.setClickable(true);
+        Estilo.Fundo listras = new Estilo.Fundo(this);
+        tela.addView(listras, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout meio = vertical();
+        meio.setGravity(Gravity.CENTER_HORIZONTAL);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        meio.addView(logo, new LinearLayout.LayoutParams(dp(120), dp(120)));
+        TextView nome = Estilo.texto(this, "EduSense Pro", 28, Estilo.TEXTO, true);
+        nome.setGravity(Gravity.CENTER);
+        nome.setPadding(0, dp(12), 0, dp(16));
+        meio.addView(nome);
+        View trilho = new View(this);
+        trilho.setBackground(Estilo.degrade(this, 4));
+        trilho.setPivotX(0);
+        trilho.setScaleX(0f);
+        meio.addView(trilho, new LinearLayout.LayoutParams(dp(220), dp(6)));
+        tela.addView(meio, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        addContentView(tela, new FrameLayout.LayoutParams(-1, -1));
+        listras.andar(true);
+        trilho.animate().scaleX(1f).setDuration(1500);
+        logo.setScaleX(0.6f);
+        logo.setScaleY(0.6f);
+        logo.animate().scaleX(1f).scaleY(1f).setDuration(600);
+        tela.postDelayed(() -> tela.animate().alpha(0f).setDuration(350).withEndAction(() -> {
+            listras.andar(false);
+            ViewGroup pai = (ViewGroup) tela.getParent();
+            if (pai != null) pai.removeView(tela);
+        }), 1600);
     }
 
     // O ícone da casa do mapeador volta para o começo do app
