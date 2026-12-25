@@ -1031,39 +1031,10 @@ final class MapeadorOverlay {
         painel.addView(topo);
 
         rolagem = new ScrollView(c);
-        rolagem.setVerticalScrollBarEnabled(true);
-        rolagem.setScrollbarFadingEnabled(false);
         corpoPainel = new LinearLayout(c);
         corpoPainel.setOrientation(LinearLayout.VERTICAL);
         rolagem.addView(corpoPainel);
-        // area da rolagem com a bolinha do lado direito: segurar nela com a seta
-        // e arrastar para cima/baixo rola as opcoes da aba (Mouse, Inicio,
-        // Teclas, Ajustes), alem de arrastar o proprio conteudo e a rodinha
-        FrameLayout areaRolagem = new FrameLayout(c);
-        areaRolagem.addView(rolagem, new FrameLayout.LayoutParams(-1, -1));
-        TextView bolinha = Estilo.texto(c, "↕", 16, Estilo.TEXTO, true);
-        bolinha.setGravity(Gravity.CENTER);
-        bolinha.setBackground(Estilo.degrade(c, 22));
-        bolinha.setAlpha(0.85f);
-        FrameLayout.LayoutParams pb = new FrameLayout.LayoutParams(dp(34), dp(52));
-        pb.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-        pb.setMargins(0, 0, dp(2), 0);
-        final float[] iniBolinha = new float[2];
-        bolinha.setOnTouchListener((v, e) -> {
-            if (rolagem == null || rolagem.getChildCount() == 0) return true;
-            int maximo = Math.max(0, rolagem.getChildAt(0).getHeight() - rolagem.getHeight());
-            if (e.getAction() == MotionEvent.ACTION_DOWN) {
-                iniBolinha[0] = e.getRawY();
-                iniBolinha[1] = rolagem.getScrollY();
-            } else if (e.getAction() == MotionEvent.ACTION_MOVE && maximo > 0) {
-                float fracao = (e.getRawY() - iniBolinha[0]) / Math.max(1, rolagem.getHeight());
-                int destino = Math.round(iniBolinha[1] + fracao * maximo);
-                rolagem.scrollTo(0, Math.max(0, Math.min(maximo, destino)));
-            }
-            return true;
-        });
-        areaRolagem.addView(bolinha, pb);
-        painel.addView(areaRolagem, new LinearLayout.LayoutParams(-1, 0, 1f));
+        painel.addView(rolagem, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         android.graphics.Point t = s.tela();
         boolean deitado = t.x > t.y;

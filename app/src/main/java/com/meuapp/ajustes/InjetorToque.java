@@ -31,7 +31,6 @@ public class InjetorToque {
     private static final float[] xs = new float[MAX];
     private static final float[] ys = new float[MAX];
     private static long tempoBaixo = 0;
-    private static long ultimoTempo = 0;
 
     public static void main(String[] args) {
         try {
@@ -94,21 +93,6 @@ public class InjetorToque {
         }
 
         boolean evento = false;
-        boolean mexeu = false;
-
-        // Posicoes atuais dos dedos que continuam, antes de qualquer entrar/sair,
-        // ANOTANDO quem mexeu. Sem anotar, a conferencia do passo 3 nunca via
-        // movimento e o MOVE nunca saia: a seta descia mas nao arrastava nada
-        // (botao do HUD, analogico e rolagem das abas parados), e a vista tambem
-        // so andava quando um dedo entrava ou saia.
-        for (int i = 0; i < novo; i++) {
-            int k = indice(ids, n, nIds[i]);
-            if (k >= 0) {
-                if (xs[k] != nX[i] || ys[k] != nY[i]) mexeu = true;
-                xs[k] = nX[i];
-                ys[k] = nY[i];
-            }
-        }
 
         // 1) primeiro o dedo que saiu da lista é levantado (o jogo nunca vê o velho e o novo juntos)
         //    (de trás para frente, para os índices não se perderem)
@@ -118,7 +102,6 @@ public class InjetorToque {
                 if (n == 1) {
                     enviar(ACAO_UP);
                     n = 0;
-                    tempoBaixo = 0;
                 } else {
                     enviar(ACAO_POINTER_UP | (i << 8));
                     remover(i);
@@ -143,7 +126,16 @@ public class InjetorToque {
             }
         }
 
-        // 3) se algum dedo mexeu, ou se entrou/saiu um dedo, manda MOVE com todos juntos
+        // 3) posições novas. Se algum dedo mexeu, ou se entrou/saiu um dedo, manda MOVE com todos os dedos juntos
+        boolean mexeu = false;
+        for (int i = 0; i < novo; i++) {
+            int k = indice(ids, n, nIds[i]);
+            if (k >= 0 && (xs[k] != nX[i] || ys[k] != nY[i])) {
+                xs[k] = nX[i];
+                ys[k] = nY[i];
+                mexeu = true;
+            }
+        }
         if ((mexeu || evento) && n > 0) enviar(ACAO_MOVE);
     }
 
@@ -177,11 +169,6 @@ public class InjetorToque {
             coords[i].size = 1f;
         }
         long agora = SystemClock.uptimeMillis();
-        // dedo entrando/saindo nunca no mesmo milissegundo do evento anterior:
-        // com o mesmo tempo o jogo agrupa tudo num quadro so e pode cancelar
-        if (acao != ACAO_MOVE && agora <= ultimoTempo) agora = ultimoTempo + 1;
-        ultimoTempo = agora;
-        if (tempoBaixo == 0) tempoBaixo = agora;
         MotionEvent ev = MotionEvent.obtain(tempoBaixo, agora, acao, n, props, coords,
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         injetar.invoke(gerenciador, ev, 0);
