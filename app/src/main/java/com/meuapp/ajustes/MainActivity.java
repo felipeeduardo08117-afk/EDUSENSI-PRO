@@ -118,6 +118,13 @@ public class MainActivity extends Activity {
         Shizuku.addRequestPermissionResultListener(resposta);
     }
 
+    // O ícone da casa do mapeador volta para o começo do app
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (i.getBooleanExtra("inicio", false)) aba = "jogos";
+    }
+
     @Override
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
