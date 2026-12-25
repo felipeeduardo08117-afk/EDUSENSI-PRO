@@ -29,7 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 // Mapeador: transforma teclado e mouse em toques.
-// Motores: 0 = automático, 1 = Turbo (Shizuku, vários dedos), 2 = Básico (só acessibilidade).
+// Usa o Shizuku (vários dedos) sempre que ele estiver ligado; sem ele, cai no básico da acessibilidade.
 public class MapeadorService extends AccessibilityService {
 
     static MapeadorService ativo;
@@ -78,6 +78,8 @@ public class MapeadorService extends AccessibilityService {
     private boolean joyCorrendo, joyDevagar;
     private int dedoJoy = 0, dedoVista = 0, dedoSeta = 0;
     private float restoVistaX, restoVistaY;
+    // vista infinita: o dedo segue para fora da tela e só volta ao começo com o mouse parado
+    private final Runnable descansar = this::recentrarVista;
     private boolean mira = false;       // false = seta na tela; true = mouse controla a vista
 
     // ---------- injetor ----------
@@ -101,9 +103,7 @@ public class MapeadorService extends AccessibilityService {
     }
 
     boolean motorTurbo() {
-        int m = prefs.getInt("motor", 0);
-        if (m == 2) return false;
-        return m == 1 || Nucleo.pronto();
+        return Nucleo.pronto();
     }
 
     Point tela() {
@@ -214,6 +214,7 @@ public class MapeadorService extends AccessibilityService {
         for (int i = 0; i < 4; i++) joyApertado[i] = false;
         joyCorrendo = joyDevagar = false;
         dedoJoy = dedoVista = dedoSeta = 0;
+        handler.removeCallbacks(descansar);
         for (Dedo d : dedos.values()) d.solto = true;
         quadro();
     }
@@ -571,8 +572,10 @@ public class MapeadorService extends AccessibilityService {
             Dedo d = dedos.get(e.getValue());
             if (d == null || !b.segueMira) continue;
             float nx = d.x + mx, ny = d.y + my;
-            if (nx < margem || ny < margem || nx > t.x - margem || ny > t.y - margem) {
-                // chegou na borda: levanta e desce de novo no botão, no mesmo quadro
+            boolean fora = nx < margem || ny < margem || nx > t.x - margem || ny > t.y - margem;
+            if (prefs.getBoolean("vista_infinita", true)) fora = Math.abs(nx) > t.x * 30f || Math.abs(ny) > t.y * 30f;
+            if (fora) {
+                // chegou no limite: levanta e desce de novo no botão, no mesmo quadro
                 soltar(e.getValue());
                 e.setValue(descer(b.x * t.x, b.y * t.y, 0));
             } else {
@@ -592,8 +595,16 @@ public class MapeadorService extends AccessibilityService {
             d = dedos.get(dedoVista);
         }
         float nx = d.x + mx, ny = d.y + my;
-        if (nx < Math.min(t.x * 0.35f, ox - dp(80)) || ny < margem || nx > t.x - margem || ny > t.y - margem) {
-            // perto da borda (ou do lado do analógico): troca de dedo no mesmo quadro, sem pausa
+        boolean trocar = nx < Math.min(t.x * 0.35f, ox - dp(80)) || ny < margem || nx > t.x - margem
+                || ny > t.y - margem;
+        if (prefs.getBoolean("vista_infinita", true)) {
+            // depois que o dedo desceu no jogo, o Android aceita posições fora da tela: gira sem parar
+            trocar = Math.abs(nx) > t.x * 30f || Math.abs(ny) > t.y * 30f;
+            handler.removeCallbacks(descansar);
+            handler.postDelayed(descansar, 250);
+        }
+        if (trocar) {
+            // troca de dedo no mesmo quadro
             soltar(dedoVista);
             dedoVista = descer(ox, oy, 0);
             quadro();
@@ -602,6 +613,18 @@ public class MapeadorService extends AccessibilityService {
             d.x = nx;
             d.y = ny;
         }
+        quadro();
+    }
+
+    // mouse parado: troca o dedo sem ninguém ver e deixa ele pronto no começo
+    private void recentrarVista() {
+        Dedo d = dedos.get(dedoVista);
+        if (d == null || overlay == null || !mira) return;
+        Point t = tela();
+        float margem = dp(24);
+        if (d.x > t.x * 0.45f && d.x < t.x - margem && d.y > margem && d.y < t.y - margem) return;
+        soltar(dedoVista);
+        dedoVista = descer(mapa.vistaX * t.x, mapa.vistaY * t.y, 0);
         quadro();
     }
 
