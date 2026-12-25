@@ -41,7 +41,7 @@ public class FpsService extends Service {
     private Thread medidorTemp;
     private volatile String fpsTexto = "FPS --";
     private volatile String tempTexto = "T --";
-    private boolean mostrarFps = true, mostrarTemp = false;
+    private boolean mostrarFps = false, mostrarTemp = false;
 
     @Override
     public IBinder onBind(Intent i) {
@@ -65,7 +65,7 @@ public class FpsService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        // Mostra o FPS, a temperatura ou os dois (conforme o menu Desempenho). Se nenhum estiver ligado, desliga.
+        // Mostra o FPS, a temperatura ou os dois (conforme a aba Tela). Se nenhum estiver ligado, desliga.
         mostrarFps = fpsOn(prefs);
         mostrarTemp = tempOn(prefs);
         if (!mostrarFps && !mostrarTemp) {
@@ -138,7 +138,7 @@ public class FpsService extends Service {
     }
 
     static boolean fpsOn(SharedPreferences p) {
-        return p.getBoolean("fps_on", true);
+        return p.getBoolean("fps_on", false);
     }
 
     static boolean tempOn(SharedPreferences p) {
@@ -160,7 +160,7 @@ public class FpsService extends Service {
     }
 
     private String comando(String c) {
-        return MainActivity.executar(c);
+        return Nucleo.executar(c);
     }
 
     private static String tirarId(String nome) {
@@ -308,7 +308,7 @@ public class FpsService extends Service {
         Process p = null;
         int paradas = 0;
         try {
-            p = MainActivity.abrirProcesso(script.toString());
+            p = Nucleo.abrirProcesso(script.toString());
             fluxo = p;
             java.io.BufferedReader r = new java.io.BufferedReader(
                     new java.io.InputStreamReader(p.getInputStream()));
