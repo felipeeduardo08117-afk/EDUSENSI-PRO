@@ -60,6 +60,18 @@ final class MapeadorOverlay {
     private long ultimoToqueHora;
     private View botaoCancelar;              // aparece enquanto espera a tecla
     private int engolirSoltar;               // botão do mouse que acabou de ser escolhido
+    private int perfilAberto, perfilApagar;  // linha aberta na lista de perfis
+    private boolean colando = false, perdeuCaptura = false;
+    private int tentativas;
+    // vigia: se o Android soltar o mouse, o ponteiro do sistema assume (mais rápido). Pega de volta.
+    private final Runnable vigia = new Runnable() {
+        @Override
+        public void run() {
+            if (captura == null) return;
+            garantirCaptura();
+            captura.postDelayed(this, 250);
+        }
+    };
     private IntConsumer esperando;           // espera a próxima tecla
     private String esperandoTitulo;
     private float setaX, setaY;
@@ -110,6 +122,10 @@ final class MapeadorOverlay {
             public void onPointerCaptureChange(boolean tem) {
                 super.onPointerCaptureChange(tem);
                 capturando = tem;
+                if (!tem && querCaptura()) {
+                    if (s.mira()) perdeuCaptura = true;
+                    post(MapeadorOverlay.this::garantirCaptura);
+                }
             }
         };
         captura.setFocusable(true);
@@ -167,11 +183,13 @@ final class MapeadorOverlay {
         setaNaVista();
         reposicionar();
         atualizarCaptura();
+        captura.postDelayed(vigia, 500);
         aviso("EduSense ligado · " + Mapa.nomeTecla(s.prefs.getInt("tecla_suspender",
                 android.view.KeyEvent.KEYCODE_GRAVE)) + " troca seta/mira");
     }
 
     void remover() {
+        if (captura != null) captura.removeCallbacks(vigia);
         fecharJanelas();
         if (capturando && captura != null) captura.releasePointerCapture();
         capturando = false;
@@ -199,7 +217,7 @@ final class MapeadorOverlay {
 
     // botões podem ser arrastados só na parte do teclado (HUD)
     private boolean arrastando() {
-        return menuAberto && "hud".equals(secao);
+        return menuAberto;
     }
 
     // a seta reaparece em cima da vista
@@ -257,6 +275,7 @@ final class MapeadorOverlay {
     void modoMira(boolean on) {
         setaNaVista();
         seta.invalidate();
+        garantirCaptura();
         aviso(on ? "Modo mira" : "Modo seta");
     }
 
@@ -286,6 +305,27 @@ final class MapeadorOverlay {
         captura.requestPointerCapture();
         if (Build.VERSION.SDK_INT >= 30) captura.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_TRACKBALL);
         capturando = true;
+    }
+
+    private void garantirCaptura() {
+        if (captura == null || colando || !querCaptura()) return;
+        capturando = captura.hasPointerCapture();
+        if (capturando) {
+            tentativas = 0;
+            if (perdeuCaptura) {
+                perdeuCaptura = false;
+                aviso("Mouse recapturado");
+            }
+            return;
+        }
+        if (captura.hasWindowFocus()) {
+            pedirCaptura();
+        } else if (++tentativas % 4 == 0) {
+            // outra janela ficou com o foco: recoloca a nossa
+            capturaPar.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            atualizar(captura, capturaPar);
+            atualizarCaptura();
+        }
     }
 
     private boolean querCaptura() {
@@ -555,6 +595,7 @@ final class MapeadorOverlay {
         boolean nova = janela == null;
         if (nova) janela = new FrameLayout(c);
         janela.removeAllViews();
+        v.setAlpha(Math.max(12, alfa) / 100f);   // no menu nunca some de todo
         janela.addView(v, new FrameLayout.LayoutParams(tam, tam));
         final WindowManager.LayoutParams p = parametros(tam, tam, BASE);
         p.x = x;
@@ -695,25 +736,13 @@ final class MapeadorOverlay {
     private void criarBarra() {
         tirar(barra);
         barra = new LinearLayout(c);
-        barra.setPadding(dp(8), dp(4), dp(8), dp(4));
-        barra.setBackground(Estilo.fundo(c, 0xF20C0912, 24, Estilo.ROXO));
-        TextView alca = Estilo.texto(c, "✥", 20, Estilo.LILAS, true);
-        alca.setGravity(Gravity.CENTER);
-        arrastavel(alca);
-        barra.addView(alca, new LinearLayout.LayoutParams(dp(40), -1));
+        barra.setPadding(dp(10), dp(6), dp(10), dp(6));
+        barra.setBackground(Estilo.fundo(c, 0xF20C0912, 30, Estilo.ROXO));
         arrastavel(barra);
-        icone("mapeador", "Teclas", "hud".equals(secao), () -> escolher("hud"));
-        icone("mouse", "Mouse", "mouse".equals(secao), () -> escolher("mouse"));
-        icone("ajustes", "Ajustes", "ajustes".equals(secao), () -> escolher("ajustes"));
-        icone("casa", "Início", false, this::irParaOApp);
-        TextView ok = Estilo.botao(c, "✓ Jogar", true, () -> abrirMenu(false));
-        ok.setTextSize(12);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(78), -2);
-        p.gravity = Gravity.CENTER_VERTICAL;
-        p.setMargins(dp(6), 0, 0, 0);
-        barra.addView(ok, p);
-        barraPar = parametros(dp(40 + 4 * 58 + 100), dp(50), BASE);
+        pintarBarra();
+        barraPar = parametros(dp(48 + 4 * 78 + 118), dp(66), BASE);
         android.graphics.Point t = s.tela();
+        barraPar.width = Math.min(barraPar.width, t.x - dp(8));
         barraX = Math.max(0, Math.min(t.x - barraPar.width,
                 s.prefs.getInt("menu_x", (t.x - barraPar.width) / 2)));
         barraY = Math.max(0, Math.min(t.y - barraPar.height, s.prefs.getInt("menu_y", dp(6))));
@@ -723,22 +752,39 @@ final class MapeadorOverlay {
         setaNaFrente();
     }
 
+    // troca só o que está dentro da barra: a janela continua a mesma, sem piscar
+    private void pintarBarra() {
+        if (barra == null) return;
+        barra.removeAllViews();
+        TextView alca = Estilo.texto(c, "✥", 24, Estilo.LILAS, true);
+        alca.setGravity(Gravity.CENTER);
+        arrastavel(alca);
+        barra.addView(alca, new LinearLayout.LayoutParams(dp(48), -1));
+        icone("mapeador", "Teclas", "hud".equals(secao), () -> escolher("hud"));
+        icone("mouse", "Mouse", "mouse".equals(secao), () -> escolher("mouse"));
+        icone("ajustes", "Ajustes", "ajustes".equals(secao), () -> escolher("ajustes"));
+        icone("casa", "Início", false, this::irParaOApp);
+        TextView ok = Estilo.botao(c, "✓ Jogar", true, () -> abrirMenu(false));
+        ok.setTextSize(14);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
+        p.gravity = Gravity.CENTER_VERTICAL;
+        p.setMargins(dp(8), 0, 0, 0);
+        barra.addView(ok, p);
+    }
+
     private void icone(String desenho, String nome, boolean marcado, Runnable acao) {
         LinearLayout b = new LinearLayout(c);
         b.setOrientation(LinearLayout.VERTICAL);
         b.setGravity(Gravity.CENTER);
-        if (marcado) b.setBackground(Estilo.degrade(c, 18));
-        LinearLayout.LayoutParams pi = new LinearLayout.LayoutParams(dp(20), dp(20));
+        if (marcado) b.setBackground(Estilo.degrade(c, 22));
+        LinearLayout.LayoutParams pi = new LinearLayout.LayoutParams(dp(28), dp(28));
         pi.gravity = Gravity.CENTER_HORIZONTAL;
         b.addView(new Estilo.Icone(c, desenho), pi);
-        TextView rotulo = Estilo.texto(c, nome, 9, Estilo.TEXTO, true);
+        TextView rotulo = Estilo.texto(c, nome, 11, Estilo.TEXTO, true);
         rotulo.setGravity(Gravity.CENTER);
         b.addView(rotulo, new LinearLayout.LayoutParams(-1, -2));
-        b.setOnClickListener(v -> {
-            Estilo.animar(v);
-            acao.run();
-        });
-        barra.addView(b, new LinearLayout.LayoutParams(dp(58), -1));
+        b.setOnClickListener(v -> acao.run());
+        barra.addView(b, new LinearLayout.LayoutParams(0, -1, 1.5f));
     }
 
     private void irParaOApp() {
@@ -757,13 +803,22 @@ final class MapeadorOverlay {
         secao = nova.equals(secao) ? null : nova;
         selecionado = null;
         esperando = null;
+        perfilAberto = perfilApagar = 0;
         if ("editar".equals(subHud)) subHud = "botoes";
-        tirar(painel);
-        painel = null;
-        rolagem = null;
         desenhar();
-        criarBarra();
-        if (secao != null) criarPainel();
+        pintarBarra();
+        if (secao == null) {
+            tirar(painel);
+            painel = null;
+            rolagem = null;
+        } else if (painel == null) {
+            criarPainel();
+        } else {
+            preencher();
+            rolagem.post(() -> {
+                if (rolagem != null) rolagem.scrollTo(0, 0);
+            });
+        }
     }
 
     // um toque marca o botão; dois toques abrem os ajustes dele
@@ -785,8 +840,11 @@ final class MapeadorOverlay {
     private void abrirHud(String sub) {
         subHud = sub;
         esperando = null;
+        secao = "hud";
         desenhar();
-        preencher();
+        pintarBarra();
+        if (painel == null) criarPainel();
+        else preencher();
     }
 
     private void criarPainel() {
@@ -1051,25 +1109,27 @@ final class MapeadorOverlay {
         for (int i = 0; i < Mapa.TIPOS.length; i++) {
             if (Mapa.TIPOS[i].equals(b.tipo)) nota(l, Mapa.AJUDA_TIPOS[i]);
         }
-        if (b.tipo.equals("segurar")) {
-            linha(l, chave("Acompanha a mira (botão de atirar)", b.segueMira, () -> b.segueMira = !b.segueMira));
+        String t = b.tipo;
+        if (!t.equals("alternar") && !t.equals("habilidade")) {
+            String nome = t.equals("segurar") ? "Tempo mínimo apertado"
+                    : t.equals("deslizar") ? "Duração do arrasto" : "Tempo do toque";
+            passo(l, nome, () -> b.duracao, v -> b.duracao = v, 0, 1500, 5, 50, " ms");
         }
-        if (b.tipo.equals("mira")) {
+        passo(l, "Delay (demora para tocar)", () -> b.atraso, v -> b.atraso = v, 0, 1000, 5, 50, " ms");
+        if (t.equals("turbo")) {
+            passo(l, "Repetir a cada", () -> b.intervalo, v -> b.intervalo = v, 30, 500, 5, 50, " ms");
+        }
+        if (t.equals("duplo")) {
+            passo(l, "Intervalo entre os toques", () -> b.intervalo, v -> b.intervalo = v, 30, 500, 5, 50, " ms");
+        }
+        if (t.equals("mira")) {
             passo(l, "Conta como segurar após", () -> b.tempoMira, v -> b.tempoMira = v, 0, 1000, 10, 50, " ms");
             nota(l, "240 ms = 0,24 s. Com 0, sempre fecha ao soltar.");
         }
-        ajusteFino(l, (dx, dy) -> {
-            b.x = limite(b.x + dx / (float) camada.getWidth());
-            b.y = limite(b.y + dy / (float) camada.getHeight());
-        });
-        passo(l, "Tamanho do botão", () -> b.tamanho, v -> b.tamanho = v, 28, 110, 2, 0, "");
-        passo(l, "Visibilidade", () -> b.alfa, v -> b.alfa = v, 0, 100, 10, 0, "%");
-        passo(l, "Duração do toque", () -> b.duracao, v -> b.duracao = v, 0, 1500, 5, 50, " ms");
-        passo(l, "Atraso antes de tocar", () -> b.atraso, v -> b.atraso = v, 0, 1000, 5, 50, " ms");
-        if (b.tipo.equals("turbo")) {
-            passo(l, "Repetir a cada", () -> b.intervalo, v -> b.intervalo = v, 30, 500, 5, 50, " ms");
+        if (t.equals("segurar")) {
+            linha(l, chave("Acompanha a mira (botão de atirar)", b.segueMira, () -> b.segueMira = !b.segueMira));
         }
-        if (b.tipo.equals("deslizar")) {
+        if (t.equals("deslizar")) {
             String[] dir = {"Cima", "Baixo", "Esquerda", "Direita"};
             linha(l, botao("Direção: " + dir[b.direcao], false, () -> {
                 b.direcao = (b.direcao + 1) % 4;
@@ -1077,9 +1137,15 @@ final class MapeadorOverlay {
                 preencher();
             }));
         }
-        if (b.tipo.equals("deslizar") || b.tipo.equals("habilidade")) {
+        if (t.equals("deslizar") || t.equals("habilidade")) {
             passo(l, "Distância", () -> b.distancia, v -> b.distancia = v, 30, 400, 10, 0, "");
         }
+        ajusteFino(l, (dx, dy) -> {
+            b.x = limite(b.x + dx / (float) camada.getWidth());
+            b.y = limite(b.y + dy / (float) camada.getHeight());
+        });
+        passo(l, "Tamanho do botão", () -> b.tamanho, v -> b.tamanho = v, 28, 110, 2, 0, "");
+        passo(l, "Visibilidade", () -> b.alfa, v -> b.alfa = v, 0, 100, 10, 0, "%");
         passo(l, "Mira enquanto ativo (100 = igual)", () -> b.precisao, v -> b.precisao = v, 10, 200, 5, 0, "%");
         linha(l,
                 botao("Duplicar", false, () -> {
@@ -1169,37 +1235,69 @@ final class MapeadorOverlay {
         });
     }
 
+    private void copiar(Mapa m, int n) {
+        ((ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE))
+                .setPrimaryClip(ClipData.newPlainText("EduSense", m.codigo()));
+        aviso("Código do Perfil " + n + " copiado. Guarde no WhatsApp.");
+    }
+
     private void paginaPerfis(LinearLayout l) {
-        nota(l, "Três perfis por jogo. Tudo é salvo sozinho.");
-        View[] bs = new View[3];
-        for (int i = 0; i < 3; i++) {
-            final int n = i + 1;
-            bs[i] = botao("Perfil " + n, s.slot == n, () -> {
-                s.salvar();
-                s.trocarPerfil(n);
-                selecionado = null;
-                abrirHud("perfis");
-            });
-        }
-        linha(l, bs);
-        linha(l, botao("Salvar agora", true, () -> {
-                    s.salvar();
-                    aviso("Salvo no perfil " + s.slot);
-                }),
-                botao("Copiar código", false, () -> {
-                    ((ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE))
-                            .setPrimaryClip(ClipData.newPlainText("EduSense", s.mapa.codigo()));
-                    aviso("Código copiado");
+        linha(l, botao("+ Criar perfil", true, () -> {
+                    s.criarPerfil();
+                    selecionado = null;
+                    perfilAberto = 0;
+                    abrirHud("botoes");
                 }),
                 botao("Colar código", false, this::colar));
+        for (int n : s.perfis()) {
+            Mapa m = s.slot == n ? s.mapa : Mapa.carregar(s.prefs, s.pacote, n);
+            linha(l, botao("Perfil " + n + "  ·  " + m.botoes.size() + " botões" + (s.slot == n ? "  ·  EM USO" : ""),
+                    s.slot == n, () -> {
+                        perfilAberto = perfilAberto == n ? 0 : n;
+                        perfilApagar = 0;
+                        preencher();
+                    }));
+            if (perfilAberto != n) continue;
+            linha(l, botao("Usar", false, () -> {
+                        s.salvar();
+                        s.trocarPerfil(n);
+                        selecionado = null;
+                        desenhar();
+                        preencher();
+                    }),
+                    botao("Editar", false, () -> {
+                        s.salvar();
+                        s.trocarPerfil(n);
+                        selecionado = null;
+                        abrirHud("botoes");
+                    }),
+                    botao("Compartilhar", false, () -> {
+                        s.salvar();
+                        copiar(Mapa.carregar(s.prefs, s.pacote, n), n);
+                    }),
+                    botao(perfilApagar == n ? "Confirmar?" : "Apagar", perfilApagar == n, () -> {
+                        if (perfilApagar != n) {
+                            perfilApagar = n;
+                        } else {
+                            s.apagarPerfil(n);
+                            perfilApagar = perfilAberto = 0;
+                            selecionado = null;
+                            desenhar();
+                        }
+                        preencher();
+                    }));
+        }
+        nota(l, "Tudo é salvo sozinho. Antes de desinstalar o app, use Compartilhar e guarde o código.");
     }
 
     // Para ler a área de transferência o painel precisa ter o foco por um instante
     private void colar() {
+        colando = true;
         painelPar.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         atualizar(painel, painelPar);
         final View alvo = painel;
         alvo.postDelayed(() -> {
+            colando = false;
             if (painel != alvo) return;
             ClipData d = ((ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE)).getPrimaryClip();
             Mapa novo = d == null || d.getItemCount() == 0 ? null
@@ -1211,9 +1309,12 @@ final class MapeadorOverlay {
                 aviso("Copie um código do EduSense antes");
             } else {
                 s.soltarTudo();
+                // perfil atual vazio recebe o código; senão vira um perfil novo
+                if (!s.mapa.botoes.isEmpty() || s.mapa.joyLigado || s.mapa.vistaLigada) s.criarPerfil();
                 s.mapa = novo;
                 s.salvar();
-                aviso("Perfil colado");
+                selecionado = null;
+                aviso("Colado no Perfil " + s.slot);
             }
             desenhar();
             preencher();
@@ -1222,6 +1323,18 @@ final class MapeadorOverlay {
 
     // ---------- ícone do mouse ----------
     private void paginaMouse(LinearLayout l) {
+        nota(l, "Taxa do mouse (envios de movimento por segundo):");
+        int[] taxas = {125, 250, 500, 1000, 1500, 0};
+        View[] hz = new View[taxas.length];
+        for (int i = 0; i < taxas.length; i++) {
+            final int v = taxas[i];
+            hz[i] = botao(v == 0 ? "Sem limite" : v + " Hz", s.prefs.getInt("mouse_hz", 0) == v, () -> {
+                s.prefs.edit().putInt("mouse_hz", v).apply();
+                preencher();
+            });
+        }
+        linha(l, hz[0], hz[1], hz[2]);
+        linha(l, hz[3], hz[4], hz[5]);
         passo(l, "Velocidade da seta", () -> s.prefs.getInt("seta_vel", 130),
                 v -> s.prefs.edit().putInt("seta_vel", v).apply(), 10, 1000, 1, 25, "");
         passo(l, "Tamanho da seta", () -> s.prefs.getInt("seta_tam", 22),
