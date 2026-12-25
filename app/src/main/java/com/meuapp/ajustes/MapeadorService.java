@@ -82,18 +82,18 @@ public class MapeadorService extends AccessibilityService {
     private float restoVistaX, restoVistaY;
     // troca do dedo da vista em etapas, para o jogo enxergar cada uma num quadro dele
     private static final int LIVRE = 0, LEVANTAR = 1, DESCER = 2, VOLTAR = 3;
-    private static final long QUADRO_JOGO = 16;   // ms: tempo mínimo p/ o jogo ver levantar e descer como eventos separados
+    private static final long QUADRO_JOGO = 12;   // ms: tempo mínimo p/ o jogo ver levantar e descer como eventos separados
     private int faseVista = LIVRE;
     private float guardaX, guardaY;               // movimento que chegou durante a troca
     private int ultimoSlotVista = -1;
     // Área da vista em volta do ponto fixo (vistaX/vistaY), como nos mapeadores atuais:
     // o dedo NÃO usa a tela inteira (não cruza joystick/botões nem a borda do sistema).
     // Aumente para trocar menos vezes; diminua se o dedo alcançar algum botão do jogo.
-    private static final float VISTA_MEIA_LARGURA = 0.32f;  // fração da largura da tela
-    private static final float VISTA_MEIA_ALTURA = 0.38f;   // fração da altura da tela
+    private static final float VISTA_MEIA_LARGURA = 0.44f;  // fração da largura da tela
+    private static final float VISTA_MEIA_ALTURA = 0.42f;   // fração da altura da tela
     // Ao trocar, o dedo renasce do lado OPOSTO ao movimento (não no centro):
     // isso quase dobra o caminho até a próxima troca num giro de 360°.
-    private static final float VISTA_RETORNO = 0.42f;       // fração da meia-área
+    private static final float VISTA_RETORNO = 0.80f;       // fração da meia-área
     // Dedo de atirar que segue a mira (ex.: botão esquerdo no Free Fire: o mesmo
     // dedo atira E gira a câmera). Mesmo motor da vista, com uma diferença: ao
     // trocar, ele tem que renascer EM CIMA do botão de atirar, senão para de atirar.
@@ -112,12 +112,14 @@ public class MapeadorService extends AccessibilityService {
     // então movimento acima do teto entra em fatias a cada 8ms, na ordem, sem
     // perder nada. E um dedo de vista arrastando por tempo/distância demais sem
     // levantar também congela: ele troca sozinho antes disso (auto-release).
-    private static final float VISTA_DELTA_MAX_DP = 160f;
-    private static final long VISTA_AUTO_RELEASE_MS = 3000;
+    private static final float VISTA_DELTA_MAX_DP = 220f;
+    private static final long VISTA_AUTO_RELEASE_MS = 8000;
     private float filaMovX, filaMovY;
     private boolean drenandoMov = false;
     private final Runnable drenarMov = this::drenarMovimento;
     private long vistaDesde = 0;
+    private int dedoVistaAntigo = 0;   // handoff: dedo velho ainda na tela enquanto o novo desce
+    private int dedoSegueAntigo = 0;
     private float vistaDistancia = 0;
     private final Runnable etapa = this::etapaVista;
     private final Runnable descansar = this::recentrarVista;
@@ -379,12 +381,9 @@ public class MapeadorService extends AccessibilityService {
                     int novo = descer(x, y, 0);
                     preso.put(b, novo);
                     ultimoDedo.put(b, novo);
-                    if (b.segueMira || b.tipo.equals("habilidade")) {
-                        // enquanto este dedo segue o mouse, o dedo da vista sai da tela
-                        soltar(dedoVista);
-                        dedoVista = 0;
-                        limparVista();
-                    }
+                    // O dedo da vista FICA na tela junto com o de atirar/habilidade:
+                    // levantar um ao apertar o outro é o que fazia a vista cancelar
+                    // atirando. Quem move a tela é decidido em aplicarMovimento.
                     quadro();
                 };
                 break;
@@ -445,6 +444,8 @@ public class MapeadorService extends AccessibilityService {
                 // soltou no meio de uma troca do dedo de atirar: cancela a troca
                 if (b == botaoSegue) {
                     handler.removeCallbacks(etapaSegue);
+                    if (dedoSegueAntigo != 0) soltar(dedoSegueAntigo);
+                    dedoSegueAntigo = 0;
                     faseSegue = SEGUE_LIVRE;
                     guardaSegueX = guardaSegueY = 0;
                     botaoSegue = null;
@@ -680,9 +681,8 @@ public class MapeadorService extends AccessibilityService {
         }
         // 3) vista normal
         if (!mapa.vistaLigada) return;
-        handler.removeCallbacks(descansar);
-        // 700ms parado antes de recentrar: 300ms trocava o dedo no meio de uma mira fina
-        handler.postDelayed(descansar, 700);
+        // Sem recentrar por tempo parado: troca só na borda da área. Recentrar
+        // parado gerava troca à toa e a vista parava no meio do giro.
         if (overlay != null) overlay.graficoMouse(mx, my);
         // resto sub-pixel: movimento minúsculo acumula em vez de virar tremida/perda
         restoVistaX += mx;
@@ -737,13 +737,29 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private void iniciarTrocaSegue(Mapa.Botao b, int slotAntigo) {
-        // Levantar e descer no MESMO quadro faz o jogo ver o dedo teleportando de
-        // volta ao botão, e a câmera gira para trás ("cancela e volta" atirando).
+        // HANDOFF atirando: o dedo novo desce na borda do botão do lado oposto ao
+        // movimento ENQUANTO o velho ainda está atirando; só depois o velho
+        // levanta. Nunca fica zero dedo no botão, então o tiro não cancela e a
+        // câmera não gira para trás.
         ultimoSlotSegue = slotAntigo;
         botaoSegue = b;
-        soltar(preso.get(b));
-        quadro();   // o levantar sai agora; o descer só daqui a um quadro
-        faseSegue = SEGUE_DESCER;
+        Point t = tela();
+        float cx = b.x * t.x, cy = b.y * t.y;
+        float n = (float) Math.hypot(guardaSegueX, guardaSegueY);
+        float px = cx, py = cy;
+        if (n > 1f) {
+            float r = dp(SEGUE_RAIO_ENTRADA_DP);
+            px = cx - guardaSegueX / n * r;
+            py = cy - guardaSegueY / n * r;
+        }
+        dedoSegueAntigo = preso.get(b) == null ? 0 : preso.get(b);
+        int novo = descer(px, py, 0);
+        Dedo nd = dedos.get(novo);
+        if (nd != null) nd.evitarSlot = ultimoSlotSegue;
+        preso.put(b, novo);
+        ultimoDedo.put(b, novo);
+        quadro();
+        faseSegue = SEGUE_DESCER;   // nesta fase, o próximo passo é levantar o velho
         handler.removeCallbacks(etapaSegue);
         handler.postDelayed(etapaSegue, QUADRO_JOGO);
     }
@@ -752,31 +768,20 @@ public class MapeadorService extends AccessibilityService {
         handler.removeCallbacks(etapaSegue);
         Mapa.Botao b = botaoSegue;
         if (!mira || b == null || !preso.containsKey(b)) {
+            if (dedoSegueAntigo != 0) soltar(dedoSegueAntigo);
+            dedoSegueAntigo = 0;
             faseSegue = SEGUE_LIVRE;
             guardaSegueX = guardaSegueY = 0;
             botaoSegue = null;
+            quadro();
             return;
         }
-        Point t = tela();
         if (faseSegue == SEGUE_DESCER) {
-            // Renasce na borda do botão do lado oposto ao movimento: continua
-            // atirando (está em cima do botão) e tem o caminho mais longo pela frente.
-            float cx = b.x * t.x, cy = b.y * t.y;
-            float n = (float) Math.hypot(guardaSegueX, guardaSegueY);
-            float px = cx, py = cy;
-            if (n > 1f) {
-                float r = dp(SEGUE_RAIO_ENTRADA_DP);
-                px = cx - guardaSegueX / n * r;
-                py = cy - guardaSegueY / n * r;
-            }
-            int novo = descer(px, py, 0);
-            Dedo nd = dedos.get(novo);
-            if (nd != null) nd.evitarSlot = ultimoSlotSegue;
-            preso.put(b, novo);
-            ultimoDedo.put(b, novo);
+            soltar(dedoSegueAntigo);
+            dedoSegueAntigo = 0;
             quadro();
             faseSegue = SEGUE_VOLTAR;
-            handler.postDelayed(etapaSegue, QUADRO_JOGO);
+            handler.postDelayed(etapaSegue, 8);
         } else if (faseSegue == SEGUE_VOLTAR) {
             // Movimento guardado durante a troca entra em fatias, igual à vista:
             // nada de despejar tudo num quadro só no meio do tiro.
@@ -847,10 +852,10 @@ public class MapeadorService extends AccessibilityService {
         long agora = SystemClock.uptimeMillis();
         if (vistaDesde == 0) vistaDesde = agora;
         if (agora - vistaDesde > VISTA_AUTO_RELEASE_MS
-                || vistaDistancia > (a[2] - a[0]) * 3f) {
+                || vistaDistancia > (a[2] - a[0]) * 6f) {
             guardaX += mx;
             guardaY += my;
-            faseVista = LEVANTAR;
+            faseVista = DESCER;
             etapaVista();
             return;
         }
@@ -866,8 +871,8 @@ public class MapeadorService extends AccessibilityService {
         if (cabe < 1f) {
             guardaX += mx * (1f - cabe);
             guardaY += my * (1f - cabe);
-            faseVista = LEVANTAR;
-            etapaVista();   // levanta já; cada ms a mais aqui é movimento acumulado p/ despejar depois
+            faseVista = DESCER;
+            etapaVista();   // handoff já: o dedo novo desce antes de o velho levantar
         }
     }
 
@@ -878,18 +883,11 @@ public class MapeadorService extends AccessibilityService {
             return;
         }
         Point t = tela();
-        if (faseVista == LEVANTAR) {
-            Dedo d = dedos.get(dedoVista);
-            if (d != null) ultimoSlotVista = d.slot;
-            soltar(dedoVista);
-            dedoVista = 0;
-            quadro();
-            faseVista = DESCER;
-            handler.postDelayed(etapa, QUADRO_JOGO);
-        } else if (faseVista == DESCER) {
-            // Renasce do lado oposto ao movimento guardado: girando p/ direita, nasce
-            // à esquerda do ponto fixo e tem quase a área inteira pela frente.
-            // Sem movimento guardado (recentrar parado), nasce no ponto fixo.
+        if (faseVista == DESCER) {
+            // HANDOFF: o dedo novo desce do lado oposto ao movimento ENQUANTO o
+            // velho ainda está na tela; só depois o velho levanta. Nunca fica
+            // zero dedo de vista na tela, que é quando o jogo cancela/congela
+            // e o giro para no meio do 360°.
             float[] a = areaVista(t);
             float cx = limitar(mapa.vistaX * t.x, a[0], a[2]);
             float cy = limitar(mapa.vistaY * t.y, a[1], a[3]);
@@ -901,14 +899,29 @@ public class MapeadorService extends AccessibilityService {
                 px = limitar(px, a[0] + dp(8), a[2] - dp(8));
                 py = limitar(py, a[1] + dp(8), a[3] - dp(8));
             }
+            dedoVistaAntigo = dedoVista;
+            Dedo velho = dedos.get(dedoVistaAntigo);
+            if (velho != null) ultimoSlotVista = velho.slot;
             dedoVista = descer(px, py, 0);
             vistaDesde = SystemClock.uptimeMillis();
             vistaDistancia = 0;
             Dedo novo = dedos.get(dedoVista);
             if (novo != null) novo.evitarSlot = ultimoSlotVista;
             quadro();
+            if (dedoVistaAntigo != 0 && dedos.containsKey(dedoVistaAntigo)) {
+                faseVista = LEVANTAR;
+                handler.postDelayed(etapa, QUADRO_JOGO);
+            } else {
+                dedoVistaAntigo = 0;
+                faseVista = VOLTAR;
+                handler.postDelayed(etapa, QUADRO_JOGO);
+            }
+        } else if (faseVista == LEVANTAR) {
+            soltar(dedoVistaAntigo);
+            dedoVistaAntigo = 0;
+            quadro();
             faseVista = VOLTAR;
-            handler.postDelayed(etapa, QUADRO_JOGO);
+            handler.postDelayed(etapa, 8);
         } else if (faseVista == VOLTAR) {
             // O movimento guardado durante a troca entra em fatias, nunca de uma vez:
             // despejar tudo num quadro só é o "acelera do nada" que o jogo ainda por
@@ -944,8 +957,7 @@ public class MapeadorService extends AccessibilityService {
         boolean longeX = Math.abs(d.x - mapa.vistaX * t.x) > (a[2] - a[0]) / 2f * 0.55f;
         boolean longeY = Math.abs(d.y - mapa.vistaY * t.y) > (a[3] - a[1]) / 2f * 0.55f;
         if (!longeX && !longeY) return;
-        faseVista = LEVANTAR;
-        etapaVista();
+        // desativado: troca só na borda da área (edge-release)
     }
 
     private void limparVista() {
@@ -963,6 +975,10 @@ public class MapeadorService extends AccessibilityService {
         drenandoMov = false;
         vistaDesde = 0;
         vistaDistancia = 0;
+        if (dedoVistaAntigo != 0) soltar(dedoVistaAntigo);
+        if (dedoSegueAntigo != 0) soltar(dedoSegueAntigo);
+        dedoVistaAntigo = 0;
+        dedoSegueAntigo = 0;
     }
 
     // Botão esquerdo com a seta na tela: toque no lugar da seta (segurar e arrastar funciona)
