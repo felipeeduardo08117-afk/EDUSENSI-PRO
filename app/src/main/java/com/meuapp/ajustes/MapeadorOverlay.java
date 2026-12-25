@@ -726,6 +726,35 @@ final class MapeadorOverlay {
         l.addView(v);
     }
 
+    // Botão de ajuste: um toque anda um passo; segurando, repete cada vez mais rápido
+    private TextView repetidor(String rotulo, Runnable acao) {
+        TextView t = botao(rotulo, false, null);
+        final int[] vezes = new int[1];
+        final Runnable repete = new Runnable() {
+            @Override
+            public void run() {
+                if (!t.isAttachedToWindow()) return;
+                vezes[0]++;
+                acao.run();
+                t.postDelayed(this, vezes[0] > 12 ? 35 : 90);
+            }
+        };
+        t.setOnTouchListener((v, e) -> {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                vezes[0] = 0;
+                t.setAlpha(0.6f);
+                t.postDelayed(repete, 350);
+            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                t.removeCallbacks(repete);
+                t.setAlpha(1f);
+                if (a == MotionEvent.ACTION_UP && vezes[0] == 0) acao.run();
+            }
+            return true;
+        });
+        return t;
+    }
+
     private interface Ler {
         int valor();
     }
@@ -745,10 +774,10 @@ final class MapeadorOverlay {
             desenhar();
         };
         int[] antes = grande > 0 ? new int[]{-grande, -de} : new int[]{-de};
-        for (int d : antes) linha.addView(botao("−" + (grande > 0 ? -d : ""), false, () -> mudar.accept(d)), mini());
+        for (int d : antes) linha.addView(repetidor("−" + (grande > 0 ? -d : ""), () -> mudar.accept(d)), mini());
         linha.addView(v, new LinearLayout.LayoutParams(dp(64), -2));
         int[] depois = grande > 0 ? new int[]{de, grande} : new int[]{de};
-        for (int d : depois) linha.addView(botao("+" + (grande > 0 ? d : ""), false, () -> mudar.accept(d)), mini());
+        for (int d : depois) linha.addView(repetidor("+" + (grande > 0 ? d : ""), () -> mudar.accept(d)), mini());
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
         p.setMargins(dp(3), dp(3), dp(3), dp(3));
         l.addView(linha, p);
@@ -781,7 +810,7 @@ final class MapeadorOverlay {
         View[] bs = new View[4];
         for (int i = 0; i < 4; i++) {
             final int dx = d[i][0], dy = d[i][1];
-            bs[i] = botao(n[i], false, () -> {
+            bs[i] = repetidor(n[i], () -> {
                 m.passo(dx, dy);
                 s.salvar();
                 desenhar();
