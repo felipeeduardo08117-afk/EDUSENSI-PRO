@@ -19,6 +19,7 @@ import android.view.accessibility.AccessibilityEvent;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -52,6 +53,7 @@ public class MapeadorService extends AccessibilityService {
         long fim;            // 0 = fica até soltar
         boolean solto;
         int slot = -1;
+        int evitarSlot = -1;   // não reusar o slot do dedo que acabou de levantar (troca da vista)
     }
 
     private final LinkedHashMap<Integer, Dedo> dedos = new LinkedHashMap<>();
@@ -80,9 +82,31 @@ public class MapeadorService extends AccessibilityService {
     private float restoVistaX, restoVistaY;
     // troca do dedo da vista em etapas, para o jogo enxergar cada uma num quadro dele
     private static final int LIVRE = 0, LEVANTAR = 1, DESCER = 2, VOLTAR = 3;
-    private static final long QUADRO_JOGO = 17;   // ms (um quadro a 60 FPS)
+    private static final long QUADRO_JOGO = 16;   // ms: tempo mínimo p/ o jogo ver levantar e descer como eventos separados
     private int faseVista = LIVRE;
     private float guardaX, guardaY;               // movimento que chegou durante a troca
+    private int ultimoSlotVista = -1;
+    // Área da vista em volta do ponto fixo (vistaX/vistaY), como nos mapeadores atuais:
+    // o dedo NÃO usa a tela inteira (não cruza joystick/botões nem a borda do sistema).
+    // Aumente para trocar menos vezes; diminua se o dedo alcançar algum botão do jogo.
+    private static final float VISTA_MEIA_LARGURA = 0.32f;  // fração da largura da tela
+    private static final float VISTA_MEIA_ALTURA = 0.38f;   // fração da altura da tela
+    // Ao trocar, o dedo renasce do lado OPOSTO ao movimento (não no centro):
+    // isso quase dobra o caminho até a próxima troca num giro de 360°.
+    private static final float VISTA_RETORNO = 0.42f;       // fração da meia-área
+    // Dedo de atirar que segue a mira (ex.: botão esquerdo no Free Fire: o mesmo
+    // dedo atira E gira a câmera). Mesmo motor da vista, com uma diferença: ao
+    // trocar, ele tem que renascer EM CIMA do botão de atirar, senão para de atirar.
+    // Por isso ele renasce na borda do botão do lado oposto ao movimento: continua
+    // atirando e ganha o caminho extra até a outra borda. Se no seu jogo ele parar
+    // de atirar na troca, diminua este valor; se o botão for grande, pode aumentar.
+    private static final float SEGUE_RAIO_ENTRADA_DP = 26f;
+    private static final int SEGUE_LIVRE = 0, SEGUE_DESCER = 1, SEGUE_VOLTAR = 2;
+    private int faseSegue = SEGUE_LIVRE;
+    private float guardaSegueX, guardaSegueY;
+    private Mapa.Botao botaoSegue;
+    private int ultimoSlotSegue = -1;
+    private final Runnable etapaSegue = this::etapaSegue;
     private final Runnable etapa = this::etapaVista;
     private final Runnable descansar = this::recentrarVista;
     private boolean mira = false;       // false = seta na tela; true = mouse controla a vista
@@ -93,6 +117,12 @@ public class MapeadorService extends AccessibilityService {
     private volatile boolean preparando = false;
     private long ultimaTentativa = 0;
     private String ultimoQuadro = "F 0";
+    private String ultimaAssinatura = "";
+    // Caixa de saída do injetor: quadro só de movimento pode ser substituído pelo
+    // mais novo (mouse a 500/1000Hz não vira fila atrasada que depois "acelera");
+    // quadro em que dedo desce/levanta é obrigatório e nunca é descartado.
+    private final ArrayDeque<String[]> saida = new ArrayDeque<>();   // {texto, "1"=obrigatório}
+    private boolean drenando = false;
     private final ExecutorService fila = Executors.newSingleThreadExecutor();
 
     @Override
@@ -400,8 +430,17 @@ public class MapeadorService extends AccessibilityService {
             Runnable soltura = () -> {
                 soltando.remove(b);
                 agendados.remove(b);
+                // soltou no meio de uma troca do dedo de atirar: cancela a troca
+                if (b == botaoSegue) {
+                    handler.removeCallbacks(etapaSegue);
+                    faseSegue = SEGUE_LIVRE;
+                    guardaSegueX = guardaSegueY = 0;
+                    botaoSegue = null;
+                }
                 soltarComMinimo(preso.remove(b), b.duracao);
                 quadro();
+                // era o dedo que estava girando a tela: a vista volta já, pronta
+                if (b.segueMira || b.tipo.equals("habilidade")) restaurarVista();
             };
             // soltou antes do delay acabar: o toque ainda acontece, e solta logo depois
             Long desde = apertadoEm.get(b);
@@ -547,14 +586,24 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private void moverVista(float dx, float dy) {
+        // Sensibilidade linear e crua (sem curva de aceleração): sens 500 = 1px do mouse = 1px do dedo.
+        // É assim que GG Mouse/Panda/MSI/BlueStacks se comportam; aceleração é o que destrói a precisão.
         float kx = mapa.sensX / 500f, ky = mapa.sensY / 500f * (mapa.inverterY ? -1 : 1);
-        for (Mapa.Botao b : precisos) {
-            kx *= b.precisao / 100f;
-            ky *= b.precisao / 100f;
-        }
+        // Só a redução MAIS forte vale. Antes elas multiplicavam entre si (mira + habilidade
+        // apertados juntos derrubavam a sensibilidade de repente, sem o usuário mudar nada).
+        int precisao = 100;
+        for (Mapa.Botao b : precisos) precisao = Math.min(precisao, b.precisao);
+        kx *= precisao / 100f;
+        ky *= precisao / 100f;
         float mx = dx * kx, my = dy * ky;
         Point t = tela();
-        float margem = dp(24);
+
+        // dedo de atirar trocando de lugar: guarda o movimento, não cai na vista
+        if (faseSegue != SEGUE_LIVRE) {
+            guardaSegueX += mx;
+            guardaSegueY += my;
+            return;
+        }
 
         // 1) habilidade: mira dentro do círculo do botão
         for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
@@ -573,28 +622,27 @@ public class MapeadorService extends AccessibilityService {
             quadro();
             return;
         }
-        // 2) botão de atirar segurado com "seguir a mira"
+        // 2) botão de atirar segurado com "seguir a mira": o mesmo dedo atira e gira a tela
         for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
             Mapa.Botao b = e.getKey();
             Dedo d = dedos.get(e.getValue());
             if (d == null || !b.segueMira) continue;
-            float nx = d.x + mx, ny = d.y + my;
-            if (nx < margem || ny < margem || nx > t.x - margem || ny > t.y - margem) {
-                // chegou na borda: levanta e desce de novo no botão, no mesmo quadro
-                soltar(e.getValue());
-                e.setValue(descer(b.x * t.x, b.y * t.y, 0));
-            } else {
-                d.x = nx;
-                d.y = ny;
-            }
-            quadro();
+            aplicarSegue(b, mx, my);
             return;
         }
         // 3) vista normal
         if (!mapa.vistaLigada) return;
         handler.removeCallbacks(descansar);
-        handler.postDelayed(descansar, 300);
+        // 700ms parado antes de recentrar: 300ms trocava o dedo no meio de uma mira fina
+        handler.postDelayed(descansar, 700);
         if (overlay != null) overlay.graficoMouse(mx, my);
+        // resto sub-pixel: movimento minúsculo acumula em vez de virar tremida/perda
+        restoVistaX += mx;
+        restoVistaY += my;
+        if (Math.hypot(restoVistaX, restoVistaY) < 0.4f) return;
+        mx = restoVistaX;
+        my = restoVistaY;
+        restoVistaX = restoVistaY = 0;
         if (faseVista != LIVRE) {
             guardaX += mx;
             guardaY += my;
@@ -603,10 +651,133 @@ public class MapeadorService extends AccessibilityService {
         aplicarVista(mx, my);
     }
 
-    // o dedo da vista usa a tela inteira: só uma margem pequena para não sair dela
+    // ---------- dedo de atirar que segue a mira ----------
+    // Área grande em volta do botão de atirar: o toque nasceu no botão, então o
+    // jogo segue esse dedo para atirar+girar mesmo cruzando a tela. Só a margem
+    // da borda do sistema fica de fora.
+    private float[] areaSegue(Mapa.Botao b, Point t) {
+        float margem = dp(14);
+        float cx = b.x * t.x, cy = b.y * t.y;
+        return new float[]{
+                Math.max(margem, cx - t.x * 0.48f), Math.max(margem, cy - t.y * 0.42f),
+                Math.min(t.x - margem, cx + t.x * 0.48f), Math.min(t.y - margem, cy + t.y * 0.42f)};
+    }
+
+    private void aplicarSegue(Mapa.Botao b, float mx, float my) {
+        Dedo d = dedos.get(preso.get(b));
+        if (d == null) {
+            guardaSegueX += mx;
+            guardaSegueY += my;
+            return;
+        }
+        Point t = tela();
+        float[] a = areaSegue(b, t);
+        float cabe = 1f;
+        if (mx > 0) cabe = Math.min(cabe, (a[2] - d.x) / mx);
+        if (mx < 0) cabe = Math.min(cabe, (a[0] - d.x) / mx);
+        if (my > 0) cabe = Math.min(cabe, (a[3] - d.y) / my);
+        if (my < 0) cabe = Math.min(cabe, (a[1] - d.y) / my);
+        cabe = Math.max(0f, cabe);
+        d.x += mx * cabe;
+        d.y += my * cabe;
+        quadro();
+        if (cabe < 1f) {
+            guardaSegueX += mx * (1f - cabe);
+            guardaSegueY += my * (1f - cabe);
+            iniciarTrocaSegue(b, d.slot);
+        }
+    }
+
+    private void iniciarTrocaSegue(Mapa.Botao b, int slotAntigo) {
+        // Levantar e descer no MESMO quadro faz o jogo ver o dedo teleportando de
+        // volta ao botão, e a câmera gira para trás ("cancela e volta" atirando).
+        ultimoSlotSegue = slotAntigo;
+        botaoSegue = b;
+        soltar(preso.get(b));
+        quadro();   // o levantar sai agora; o descer só daqui a um quadro
+        faseSegue = SEGUE_DESCER;
+        handler.removeCallbacks(etapaSegue);
+        handler.postDelayed(etapaSegue, QUADRO_JOGO);
+    }
+
+    private void etapaSegue() {
+        handler.removeCallbacks(etapaSegue);
+        Mapa.Botao b = botaoSegue;
+        if (!mira || b == null || !preso.containsKey(b)) {
+            faseSegue = SEGUE_LIVRE;
+            guardaSegueX = guardaSegueY = 0;
+            botaoSegue = null;
+            return;
+        }
+        Point t = tela();
+        if (faseSegue == SEGUE_DESCER) {
+            // Renasce na borda do botão do lado oposto ao movimento: continua
+            // atirando (está em cima do botão) e tem o caminho mais longo pela frente.
+            float cx = b.x * t.x, cy = b.y * t.y;
+            float n = (float) Math.hypot(guardaSegueX, guardaSegueY);
+            float px = cx, py = cy;
+            if (n > 1f) {
+                float r = dp(SEGUE_RAIO_ENTRADA_DP);
+                px = cx - guardaSegueX / n * r;
+                py = cy - guardaSegueY / n * r;
+            }
+            int novo = descer(px, py, 0);
+            Dedo nd = dedos.get(novo);
+            if (nd != null) nd.evitarSlot = ultimoSlotSegue;
+            preso.put(b, novo);
+            ultimoDedo.put(b, novo);
+            quadro();
+            faseSegue = SEGUE_VOLTAR;
+            handler.postDelayed(etapaSegue, QUADRO_JOGO);
+        } else if (faseSegue == SEGUE_VOLTAR) {
+            // Movimento guardado durante a troca entra em fatias, igual à vista:
+            // nada de despejar tudo num quadro só no meio do tiro.
+            float n = (float) Math.hypot(guardaSegueX, guardaSegueY);
+            if (n < 0.4f) {
+                guardaSegueX = guardaSegueY = 0;
+                faseSegue = SEGUE_LIVRE;
+                botaoSegue = null;
+                return;
+            }
+            float fatia = Math.min(1f, dp(140) / n);
+            float mx = guardaSegueX * fatia, my = guardaSegueY * fatia;
+            guardaSegueX -= mx;
+            guardaSegueY -= my;
+            aplicarSegue(b, mx, my);   // se bater na borda de novo, já inicia outra troca
+            if (faseSegue == SEGUE_VOLTAR && Math.hypot(guardaSegueX, guardaSegueY) >= 0.4f) {
+                handler.postDelayed(etapaSegue, 8);
+            } else if (faseSegue == SEGUE_VOLTAR) {
+                guardaSegueX = guardaSegueY = 0;
+                faseSegue = SEGUE_LIVRE;
+                botaoSegue = null;
+            }
+        }
+    }
+
+    // Soltou o tiro: a vista já volta para a tela, pronta, sem esperar o próximo
+    // movimento do mouse (senão o primeiro movimento depois do tiro atrasa/corta).
+    private void restaurarVista() {
+        handler.postDelayed(() -> {
+            if (!mira || overlay == null || !mapa.vistaLigada) return;
+            if (dedoVista != 0 || faseVista != LIVRE || faseSegue != SEGUE_LIVRE) return;
+            for (Mapa.Botao b : preso.keySet()) {
+                if (b.segueMira || b.tipo.equals("habilidade")) return;
+            }
+            Point t = tela();
+            dedoVista = descer(mapa.vistaX * t.x, mapa.vistaY * t.y, 0);
+            quadro();
+        }, QUADRO_JOGO);
+    }
+
+    // Área retangular em volta do ponto fixo da vista (como a área de olhar do
+    // GG Mouse/Panda): grande para trocar pouco, mas sem cruzar a tela inteira.
     private float[] areaVista(Point t) {
         float margem = dp(14);
-        return new float[]{margem, margem, t.x - margem, t.y - margem};
+        float cx = mapa.vistaX * t.x, cy = mapa.vistaY * t.y;
+        float meiaL = t.x * VISTA_MEIA_LARGURA, meiaA = t.y * VISTA_MEIA_ALTURA;
+        return new float[]{
+                Math.max(margem, cx - meiaL), Math.max(margem, cy - meiaA),
+                Math.min(t.x - margem, cx + meiaL), Math.min(t.y - margem, cy + meiaA)};
     }
 
     private void aplicarVista(float mx, float my) {
@@ -633,7 +804,7 @@ public class MapeadorService extends AccessibilityService {
             guardaX += mx * (1f - cabe);
             guardaY += my * (1f - cabe);
             faseVista = LEVANTAR;
-            handler.postDelayed(etapa, 8);
+            etapaVista();   // levanta já; cada ms a mais aqui é movimento acumulado p/ despejar depois
         }
     }
 
@@ -645,24 +816,55 @@ public class MapeadorService extends AccessibilityService {
         }
         Point t = tela();
         if (faseVista == LEVANTAR) {
+            Dedo d = dedos.get(dedoVista);
+            if (d != null) ultimoSlotVista = d.slot;
             soltar(dedoVista);
             dedoVista = 0;
             quadro();
             faseVista = DESCER;
             handler.postDelayed(etapa, QUADRO_JOGO);
         } else if (faseVista == DESCER) {
-            dedoVista = descer(mapa.vistaX * t.x, mapa.vistaY * t.y, 0);
+            // Renasce do lado oposto ao movimento guardado: girando p/ direita, nasce
+            // à esquerda do ponto fixo e tem quase a área inteira pela frente.
+            // Sem movimento guardado (recentrar parado), nasce no ponto fixo.
+            float[] a = areaVista(t);
+            float cx = limitar(mapa.vistaX * t.x, a[0], a[2]);
+            float cy = limitar(mapa.vistaY * t.y, a[1], a[3]);
+            float n = (float) Math.hypot(guardaX, guardaY);
+            float px = cx, py = cy;
+            if (n > 1f) {
+                px = cx - guardaX / n * (a[2] - a[0]) / 2f * VISTA_RETORNO;
+                py = cy - guardaY / n * (a[3] - a[1]) / 2f * VISTA_RETORNO;
+                px = limitar(px, a[0] + dp(8), a[2] - dp(8));
+                py = limitar(py, a[1] + dp(8), a[3] - dp(8));
+            }
+            dedoVista = descer(px, py, 0);
+            Dedo novo = dedos.get(dedoVista);
+            if (novo != null) novo.evitarSlot = ultimoSlotVista;
             quadro();
             faseVista = VOLTAR;
             handler.postDelayed(etapa, QUADRO_JOGO);
         } else if (faseVista == VOLTAR) {
-            faseVista = LIVRE;
-            float[] a = areaVista(t);
-            // o que sobrou entra de uma vez, sem passar do tamanho de meia área
-            float mx = limitar(guardaX, -(a[2] - a[0]) / 2, (a[2] - a[0]) / 2);
-            float my = limitar(guardaY, -(a[3] - a[1]) / 2, (a[3] - a[1]) / 2);
-            guardaX = guardaY = 0;
-            if (mx != 0 || my != 0) aplicarVista(mx, my);
+            // O movimento guardado durante a troca entra em fatias, nunca de uma vez:
+            // despejar tudo num quadro só é o "acelera do nada" que o jogo ainda por
+            // cima corta/suaviza. Fatias de até ~140dp a cada 8ms mantêm a velocidade.
+            float n = (float) Math.hypot(guardaX, guardaY);
+            if (n < 0.4f) {
+                guardaX = guardaY = 0;
+                faseVista = LIVRE;
+                return;
+            }
+            float fatia = Math.min(1f, dp(140) / n);
+            float mx = guardaX * fatia, my = guardaY * fatia;
+            guardaX -= mx;
+            guardaY -= my;
+            boolean sobrou = Math.hypot(guardaX, guardaY) >= 0.4f;
+            faseVista = LIVRE;   // aplicarVista pode disparar outra troca e somar o resto
+            aplicarVista(mx, my);
+            if (sobrou && faseVista == LIVRE) {
+                faseVista = VOLTAR;
+                handler.postDelayed(etapa, 8);
+            }
         }
     }
 
@@ -671,7 +873,12 @@ public class MapeadorService extends AccessibilityService {
         Dedo d = dedos.get(dedoVista);
         if (d == null || overlay == null || !mira || faseVista != LIVRE) return;
         Point t = tela();
-        if (Math.abs(d.x - mapa.vistaX * t.x) < t.x * 0.2f && Math.abs(d.y - mapa.vistaY * t.y) < t.y * 0.25f) return;
+        float[] a = areaVista(t);
+        // só recentra se estiver longe do ponto fixo (perto da borda da área);
+        // recentrar à toa é troca à toa, e toda troca é um risco de corte
+        boolean longeX = Math.abs(d.x - mapa.vistaX * t.x) > (a[2] - a[0]) / 2f * 0.55f;
+        boolean longeY = Math.abs(d.y - mapa.vistaY * t.y) > (a[3] - a[1]) / 2f * 0.55f;
+        if (!longeX && !longeY) return;
         faseVista = LEVANTAR;
         etapaVista();
     }
@@ -681,6 +888,11 @@ public class MapeadorService extends AccessibilityService {
         handler.removeCallbacks(descansar);
         faseVista = LIVRE;
         guardaX = guardaY = 0;
+        restoVistaX = restoVistaY = 0;
+        handler.removeCallbacks(etapaSegue);
+        faseSegue = SEGUE_LIVRE;
+        guardaSegueX = guardaSegueY = 0;
+        botaoSegue = null;
     }
 
     // Botão esquerdo com a seta na tela: toque no lugar da seta (segurar e arrastar funciona)
@@ -821,10 +1033,14 @@ public class MapeadorService extends AccessibilityService {
                 continue;
             }
             if (d.slot < 0) {
-                for (int i = 0; i < slotUsado.length && d.slot < 0; i++) {
-                    if (!slotUsado[i]) {
-                        slotUsado[i] = true;
-                        d.slot = i;
+                // primeiro tenta um slot diferente do dedo que acabou de levantar:
+                // reusar o mesmo na troca pode fazer o jogo ler "teleporte" em vez de levantar+descer
+                for (int volta = 0; volta < 2 && d.slot < 0; volta++) {
+                    for (int i = 0; i < slotUsado.length && d.slot < 0; i++) {
+                        if (!slotUsado[i] && (volta == 1 || i != d.evitarSlot)) {
+                            slotUsado[i] = true;
+                            d.slot = i;
+                        }
                     }
                 }
                 if (d.slot < 0) continue;
@@ -836,7 +1052,14 @@ public class MapeadorService extends AccessibilityService {
         // o número só é liberado depois do quadro, para o dedo novo não repetir o do que saiu
         for (int s : liberar) slotUsado[s] = false;
         String q = "F " + n + corpo;
-        if (!q.equals(ultimoQuadro) && escrever(q + "\n")) ultimoQuadro = q;
+        // assinatura = quais slots estão na tela; mudou = dedo desceu/levantou = quadro obrigatório
+        StringBuilder assinatura = new StringBuilder();
+        for (Dedo d : dedos.values()) if (!d.solto && d.slot >= 0) assinatura.append(d.slot).append(',');
+        boolean obrigatorio = !assinatura.toString().equals(ultimaAssinatura);
+        if (!q.equals(ultimoQuadro) && escrever(q + "\n", obrigatorio)) {
+            ultimoQuadro = q;
+            ultimaAssinatura = assinatura.toString();
+        }
         if (proximo != Long.MAX_VALUE) handler.postDelayed(relogio, Math.max(1, proximo - agora));
     }
 
@@ -863,20 +1086,49 @@ public class MapeadorService extends AccessibilityService {
         }, "injetor").start();
     }
 
-    private boolean escrever(final String s) {
+    private boolean escrever(final String s, boolean obrigatorio) {
         final BufferedWriter w = escritor;
         if (w == null) {
             if (overlay != null && motorTurbo()) prepararInjetor();
             return false;
         }
+        synchronized (saida) {
+            String[] ultimo = saida.peekLast();
+            if (!obrigatorio && ultimo != null && ultimo[1].equals("0")) {
+                ultimo[0] = s;   // movimento velho ainda não enviado: vale só o mais novo
+            } else {
+                saida.addLast(new String[]{s, obrigatorio ? "1" : "0"});
+            }
+            if (drenando) return true;
+            drenando = true;
+        }
         fila.execute(() -> {
-            try {
-                w.write(s);
-                w.flush();
-            } catch (IOException erro) {
-                // caiu: o próximo toque abre de novo
-                escritor = null;
-                handler.post(() -> ultimoQuadro = "F 0");
+            while (true) {
+                String texto;
+                synchronized (saida) {
+                    String[] item = saida.pollFirst();
+                    if (item == null || escritor != w) {
+                        drenando = false;
+                        return;
+                    }
+                    texto = item[0];
+                }
+                try {
+                    w.write(texto);
+                    w.flush();
+                } catch (IOException erro) {
+                    // caiu: o próximo toque abre de novo
+                    synchronized (saida) {
+                        saida.clear();
+                        drenando = false;
+                    }
+                    escritor = null;
+                    handler.post(() -> {
+                        ultimoQuadro = "F 0";
+                        ultimaAssinatura = "";
+                    });
+                    return;
+                }
             }
         });
         return true;
@@ -887,7 +1139,11 @@ public class MapeadorService extends AccessibilityService {
         final Process p = shell;
         escritor = null;
         shell = null;
+        synchronized (saida) {
+            saida.clear();
+        }
         ultimoQuadro = "F 0";
+        ultimaAssinatura = "";
         ultimaTentativa = 0;
         for (int i = 0; i < slotUsado.length; i++) slotUsado[i] = false;
         dedos.clear();
