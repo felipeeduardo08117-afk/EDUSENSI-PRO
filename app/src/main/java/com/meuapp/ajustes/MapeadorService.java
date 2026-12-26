@@ -594,7 +594,7 @@ public class MapeadorService extends AccessibilityService {
         // 3) vista normal
         if (!mapa.vistaLigada) return;
         handler.removeCallbacks(descansar);
-        handler.postDelayed(descansar, 150);
+        handler.postDelayed(descansar, 60);
         if (overlay != null) overlay.graficoMouse(mx, my);
         if (faseVista != LIVRE) {
             guardaX += mx;
@@ -658,18 +658,19 @@ public class MapeadorService extends AccessibilityService {
             if (velho != null) ultimoSlotVista = velho.slot;
             soltar(dedoVista);
             dedoVista = 0;
-            // o botao de atirar copia a vista: levanta junto na troca/reset
+            // o botao de atirar NAO levanta na troca/reset da vista: levantar
+            // junto fazia o tiro falhar e parecer so toque. Ele fica segurado
+            // o tempo todo, copiando o movimento da vista
             botaoSegue = null;
             for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
                 Mapa.Botao b = e.getKey();
                 if (b.segueMira || (b.tipo.equals("segurar") && b.tecla == Mapa.MOUSE_E)) {
-                    soltar(e.getValue());
                     botaoSegue = b;
                 }
             }
             quadro();
             faseVista = DESCER;
-            handler.postDelayed(etapa, 8);
+            handler.postDelayed(etapa, 4);
         } else if (faseVista == DESCER) {
             // renasce do lado oposto ao movimento: girando para a direita, nasce a
             // esquerda do ponto da vista e tem quase o retangulo inteiro pela frente
@@ -682,14 +683,9 @@ public class MapeadorService extends AccessibilityService {
             dedoVista = descer(px, py, 0);
             Dedo novo = dedos.get(dedoVista);
             if (novo != null) novo.evitarSlot = ultimoSlotVista;
-            if (botaoSegue != null && preso.containsKey(botaoSegue)) {
-                int novoSegue = descer(botaoSegue.x * t.x, botaoSegue.y * t.y, 0);
-                preso.put(botaoSegue, novoSegue);
-                ultimoDedo.put(botaoSegue, novoSegue);
-            }
             quadro();
             faseVista = VOLTAR;
-            handler.postDelayed(etapa, 8);
+            handler.postDelayed(etapa, 4);
         } else if (faseVista == VOLTAR) {
             // o movimento guardado entra em fatias, nunca de uma vez: despejar tudo
             // num quadro so e o "acelera do nada" que o jogo corta
