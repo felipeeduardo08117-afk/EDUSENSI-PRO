@@ -577,24 +577,13 @@ public class MapeadorService extends AccessibilityService {
             quadro();
             return;
         }
-        // 2) botao de atirar: copia exatamente o movimento da vista, sem raio e
-        //    sem limite proprio. Quem da o limite e a vista: quando ela troca ou
-        //    reseta no ponto VISTA, ele troca/reseta junto no centro do botao.
-        //    Um com limite e o outro sem = treme e buga no giro atirando.
-        for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
-            Mapa.Botao b = e.getKey();
-            Dedo d = dedos.get(e.getValue());
-            if (d == null || !(b.segueMira || (b.tipo.equals("segurar") && b.tecla == Mapa.MOUSE_E))) continue;
-            if (faseVista == LIVRE) {
-                d.x = limitar(d.x + mx, margem, t.x - margem);
-                d.y = limitar(d.y + my, margem, t.y - margem);
-            }
-            break;
-        }
+        // 2) botao de atirar FIXO no lugar dele: so atira, nao segue a vista e
+        //    nao se mexe. Quem move a tela e so a vista. Ele seguir junto era
+        //    o que bugava e fazia o tiro falhar ao segurar movendo.
         // 3) vista normal
         if (!mapa.vistaLigada) return;
         handler.removeCallbacks(descansar);
-        handler.postDelayed(descansar, 60);
+        handler.postDelayed(descansar, 30);
         if (overlay != null) overlay.graficoMouse(mx, my);
         if (faseVista != LIVRE) {
             guardaX += mx;
@@ -610,8 +599,8 @@ public class MapeadorService extends AccessibilityService {
         float margem = dp(14);
         float cx = mapa.vistaX * t.x, cy = mapa.vistaY * t.y;
         return new float[]{
-                Math.max(margem, cx - t.x * 0.34f), Math.max(margem, cy - t.y * 0.36f),
-                Math.min(t.x - margem, cx + t.x * 0.34f), Math.min(t.y - margem, cy + t.y * 0.36f)};
+                Math.max(margem, cx - t.x * 0.46f), Math.max(margem, cy - t.y * 0.44f),
+                Math.min(t.x - margem, cx + t.x * 0.46f), Math.min(t.y - margem, cy + t.y * 0.44f)};
     }
 
     private void aplicarVista(float mx, float my) {
@@ -670,7 +659,7 @@ public class MapeadorService extends AccessibilityService {
             }
             quadro();
             faseVista = DESCER;
-            handler.postDelayed(etapa, 4);
+            handler.post(etapa);
         } else if (faseVista == DESCER) {
             // renasce do lado oposto ao movimento: girando para a direita, nasce a
             // esquerda do ponto da vista e tem quase o retangulo inteiro pela frente
@@ -685,7 +674,7 @@ public class MapeadorService extends AccessibilityService {
             if (novo != null) novo.evitarSlot = ultimoSlotVista;
             quadro();
             faseVista = VOLTAR;
-            handler.postDelayed(etapa, 4);
+            handler.post(etapa);
         } else if (faseVista == VOLTAR) {
             // o movimento guardado entra em fatias, nunca de uma vez: despejar tudo
             // num quadro so e o "acelera do nada" que o jogo corta
@@ -704,17 +693,10 @@ public class MapeadorService extends AccessibilityService {
             guardaY -= my;
             boolean sobrou = Math.hypot(guardaX, guardaY) >= 0.4f;
             faseVista = LIVRE;
-            if (botaoSegue != null) {
-                Dedo ds = dedos.get(preso.get(botaoSegue));
-                if (ds != null) {
-                    ds.x = limitar(ds.x + mx, dp(24), t.x - dp(24));
-                    ds.y = limitar(ds.y + my, dp(24), t.y - dp(24));
-                }
-            }
             aplicarVista(mx, my);
             if (sobrou && faseVista == LIVRE) {
                 faseVista = VOLTAR;
-                handler.postDelayed(etapa, 4);
+                handler.post(etapa);
             }
         }
     }
