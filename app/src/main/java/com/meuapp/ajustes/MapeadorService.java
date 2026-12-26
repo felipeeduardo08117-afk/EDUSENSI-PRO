@@ -342,9 +342,13 @@ public class MapeadorService extends AccessibilityService {
                     int novo = descer(x, y, 0);
                     preso.put(b, novo);
                     ultimoDedo.put(b, novo);
-                    // atirar/habilidade NAO levanta a vista: os dois dedos ficam na
-                    // tela e se mexem juntos, na mesma direcao. Vista andando com o
-                    // botao de atirar parado (ou o contrario) buga na hora no jogo
+                    if (b.tipo.equals("habilidade")) {
+                        soltar(dedoVista);
+                        dedoVista = 0;
+                        limparVista();
+                    }
+                    // botao de atirar nao levanta a vista: ele copia exatamente o
+                    // que a vista faz, e quem da o limite nele e a vista
                     quadro();
                 };
                 break;
@@ -554,11 +558,6 @@ public class MapeadorService extends AccessibilityService {
         ky *= precisao / 100f;
         float mx = dx * kx, my = dy * ky;
         Point t = tela();
-        if (trocaSegue) {
-            guardaSegueX += mx;
-            guardaSegueY += my;
-            // sem return: a vista continua se mexendo durante a troca do atirar
-        }
         float margem = dp(24);
 
         // 1) habilidade: mira dentro do círculo do botão
@@ -578,71 +577,24 @@ public class MapeadorService extends AccessibilityService {
             quadro();
             return;
         }
-        // 2) botao de atirar segurado: e um mini analogico. O dedo dele se mexe
-        //    junto com a vista, na mesma direcao e no mesmo movimento, dentro de
-        //    um raio em volta do botao para continuar atirando. Chegou no limite
-        //    do raio, troca em etapas e renasce do lado oposto dentro do botao.
-        //    Depois disso a vista tambem anda (sem return): os dois juntos.
-        if (!trocaSegue) for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
+        // 2) botao de atirar: copia exatamente o movimento da vista, sem raio e
+        //    sem limite proprio. Quem da o limite e a vista: quando ela troca ou
+        //    reseta no ponto VISTA, ele troca/reseta junto no centro do botao.
+        //    Um com limite e o outro sem = treme e buga no giro atirando.
+        for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
             Mapa.Botao b = e.getKey();
             Dedo d = dedos.get(e.getValue());
             if (d == null || !(b.segueMira || (b.tipo.equals("segurar") && b.tecla == Mapa.MOUSE_E))) continue;
-            float cx = b.x * t.x, cy = b.y * t.y, raio = dp(52);
-            float nx = d.x + mx, ny = d.y + my;
-            float ox = nx - cx, oy = ny - cy;
-            float n = (float) Math.hypot(ox, oy);
-            if (n > raio) {
-                guardaSegueX = ox - ox / n * raio;
-                guardaSegueY = oy - oy / n * raio;
-                d.x = cx + ox / n * raio;
-                d.y = cy + oy / n * raio;
-                quadro();
-                final int slotAntigo = d.slot;
-                final float dirX = ox / n, dirY = oy / n;
-                soltar(e.getValue());
-                quadro();
-                trocaSegue = true;
-                botaoSegue = b;
-                handler.postDelayed(() -> {
-                    if (!mira || botaoSegue != b || !preso.containsKey(b)) {
-                        trocaSegue = false;
-                        guardaSegueX = guardaSegueY = 0;
-                        return;
-                    }
-                    Point tt = tela();
-                    int novo = descer(b.x * tt.x - dirX * dp(30), b.y * tt.y - dirY * dp(30), 0);
-                    Dedo nd = dedos.get(novo);
-                    if (nd != null) nd.evitarSlot = slotAntigo;
-                    preso.put(b, novo);
-                    ultimoDedo.put(b, novo);
-                    quadro();
-                    handler.postDelayed(() -> {
-                        trocaSegue = false;
-                        float gx = guardaSegueX, gy = guardaSegueY;
-                        guardaSegueX = guardaSegueY = 0;
-                        Dedo dd = dedos.get(preso.get(b));
-                        if (dd != null && (gx != 0 || gy != 0)) {
-                            Point t2 = tela();
-                            float ccx = b.x * t2.x, ccy = b.y * t2.y, rr = dp(52);
-                            float px = dd.x + gx - ccx, py = dd.y + gy - ccy;
-                            float nn = (float) Math.hypot(px, py);
-                            if (nn > rr) { px = px / nn * rr; py = py / nn * rr; }
-                            dd.x = ccx + px;
-                            dd.y = ccy + py;
-                            quadro();
-                        }
-                    }, QUADRO_JOGO);
-                }, QUADRO_JOGO);
-            } else {
-                d.x = nx;
-                d.y = ny;
+            if (faseVista == LIVRE) {
+                d.x = limitar(d.x + mx, margem, t.x - margem);
+                d.y = limitar(d.y + my, margem, t.y - margem);
             }
             break;
         }
         // 3) vista normal
         if (!mapa.vistaLigada) return;
         handler.removeCallbacks(descansar);
-        handler.postDelayed(descansar, 700);
+        handler.postDelayed(descansar, 150);
         if (overlay != null) overlay.graficoMouse(mx, my);
         if (faseVista != LIVRE) {
             guardaX += mx;
@@ -706,6 +658,15 @@ public class MapeadorService extends AccessibilityService {
             if (velho != null) ultimoSlotVista = velho.slot;
             soltar(dedoVista);
             dedoVista = 0;
+            // o botao de atirar copia a vista: levanta junto na troca/reset
+            botaoSegue = null;
+            for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
+                Mapa.Botao b = e.getKey();
+                if (b.segueMira || (b.tipo.equals("segurar") && b.tecla == Mapa.MOUSE_E)) {
+                    soltar(e.getValue());
+                    botaoSegue = b;
+                }
+            }
             quadro();
             faseVista = DESCER;
             handler.postDelayed(etapa, 8);
@@ -715,15 +676,17 @@ public class MapeadorService extends AccessibilityService {
             float[] a = areaVista(t);
             float cx = limitar(mapa.vistaX * t.x, a[0], a[2]);
             float cy = limitar(mapa.vistaY * t.y, a[1], a[3]);
-            float n = (float) Math.hypot(guardaX, guardaY);
+            // sempre recomeca exatamente no ponto VISTA e anda para o lado que
+            // esta puxando; nunca comeca na outra ponta da tela
             float px = cx, py = cy;
-            if (n > 1f) {
-                px = limitar(cx - guardaX / n * (a[2] - a[0]) / 2f * 0.85f, a[0] + dp(8), a[2] - dp(8));
-                py = limitar(cy - guardaY / n * (a[3] - a[1]) / 2f * 0.85f, a[1] + dp(8), a[3] - dp(8));
-            }
             dedoVista = descer(px, py, 0);
             Dedo novo = dedos.get(dedoVista);
             if (novo != null) novo.evitarSlot = ultimoSlotVista;
+            if (botaoSegue != null && preso.containsKey(botaoSegue)) {
+                int novoSegue = descer(botaoSegue.x * t.x, botaoSegue.y * t.y, 0);
+                preso.put(botaoSegue, novoSegue);
+                ultimoDedo.put(botaoSegue, novoSegue);
+            }
             quadro();
             faseVista = VOLTAR;
             handler.postDelayed(etapa, 8);
@@ -745,6 +708,13 @@ public class MapeadorService extends AccessibilityService {
             guardaY -= my;
             boolean sobrou = Math.hypot(guardaX, guardaY) >= 0.4f;
             faseVista = LIVRE;
+            if (botaoSegue != null) {
+                Dedo ds = dedos.get(preso.get(botaoSegue));
+                if (ds != null) {
+                    ds.x = limitar(ds.x + mx, dp(24), t.x - dp(24));
+                    ds.y = limitar(ds.y + my, dp(24), t.y - dp(24));
+                }
+            }
             aplicarVista(mx, my);
             if (sobrou && faseVista == LIVRE) {
                 faseVista = VOLTAR;
@@ -759,8 +729,8 @@ public class MapeadorService extends AccessibilityService {
         if (d == null || overlay == null || !mira || faseVista != LIVRE) return;
         Point t = tela();
         float[] a = areaVista(t);
-        boolean longeX = Math.abs(d.x - mapa.vistaX * t.x) > (a[2] - a[0]) / 2f * 0.55f;
-        boolean longeY = Math.abs(d.y - mapa.vistaY * t.y) > (a[3] - a[1]) / 2f * 0.55f;
+        boolean longeX = Math.abs(d.x - mapa.vistaX * t.x) > dp(24);
+        boolean longeY = Math.abs(d.y - mapa.vistaY * t.y) > dp(24);
         if (!longeX && !longeY) return;
         faseVista = LEVANTAR;
         etapaVista();
