@@ -85,9 +85,6 @@ public class MapeadorService extends AccessibilityService {
     private int faseVista = LIVRE;
     private float guardaX, guardaY;               // movimento que chegou durante a troca
     private int ultimoSlotVista = -1;
-    private boolean trocaSegue = false;
-    private float guardaSegueX, guardaSegueY;
-    private Mapa.Botao botaoSegue;
     private final Runnable etapa = this::etapaVista;
     private final Runnable descansar = this::recentrarVista;
     private boolean mira = false;       // false = seta na tela; true = mouse controla a vista
@@ -342,13 +339,12 @@ public class MapeadorService extends AccessibilityService {
                     int novo = descer(x, y, 0);
                     preso.put(b, novo);
                     ultimoDedo.put(b, novo);
-                    if (b.tipo.equals("habilidade")) {
+                    if (acompanhaMouse(b) || b.tipo.equals("habilidade")) {
+                        // este dedo passa a girar a câmera: o da vista sai enquanto ele estiver apertado
                         soltar(dedoVista);
                         dedoVista = 0;
                         limparVista();
                     }
-                    // botao de atirar nao levanta a vista: ele copia exatamente o
-                    // que a vista faz, e quem da o limite nele e a vista
                     quadro();
                 };
                 break;
@@ -550,6 +546,11 @@ public class MapeadorService extends AccessibilityService {
         pendX = pendY = 0;
     }
 
+    // o botão esquerdo em "Segurar" sempre acompanha o mouse; outros, só se marcados
+    private boolean acompanhaMouse(Mapa.Botao b) {
+        return b.segueMira || (b.tipo.equals("segurar") && b.tecla == Mapa.MOUSE_E);
+    }
+
     private void moverVista(float dx, float dy) {
         float kx = mapa.sensX / 500f, ky = mapa.sensY / 500f * (mapa.inverterY ? -1 : 1);
         int precisao = 100;
@@ -577,13 +578,37 @@ public class MapeadorService extends AccessibilityService {
             quadro();
             return;
         }
-        // 2) botao de atirar FIXO no lugar dele: so atira, nao segue a vista e
-        //    nao se mexe. Quem move a tela e so a vista. Ele seguir junto era
-        //    o que bugava e fazia o tiro falhar ao segurar movendo.
+        // 2) botão de atirar segurado: o mouse arrasta o próprio dedo do tiro
+        for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
+            Mapa.Botao b = e.getKey();
+            Dedo d = dedos.get(e.getValue());
+            if (d == null || !acompanhaMouse(b)) continue;
+            float borda = dp(14);
+            float nx = d.x + mx, ny = d.y + my;
+            if (nx < borda || ny < borda || nx > t.x - borda || ny > t.y - borda) {
+                // chegou na borda: levanta, desce de novo no botão e aplica o movimento (nada se perde)
+                int slotVelho = d.slot;
+                soltar(e.getValue());
+                quadro();
+                int novo = descer(b.x * t.x, b.y * t.y, 0);
+                Dedo n = dedos.get(novo);
+                n.evitarSlot = slotVelho;
+                e.setValue(novo);
+                ultimoDedo.put(b, novo);
+                quadro();
+                n.x = limitar(n.x + mx, borda, t.x - borda);
+                n.y = limitar(n.y + my, borda, t.y - borda);
+            } else {
+                d.x = nx;
+                d.y = ny;
+            }
+            quadro();
+            return;
+        }
         // 3) vista normal
         if (!mapa.vistaLigada) return;
         handler.removeCallbacks(descansar);
-        handler.postDelayed(descansar, 30);
+        handler.postDelayed(descansar, 42);
         if (overlay != null) overlay.graficoMouse(mx, my);
         if (faseVista != LIVRE) {
             guardaX += mx;
@@ -647,16 +672,6 @@ public class MapeadorService extends AccessibilityService {
             if (velho != null) ultimoSlotVista = velho.slot;
             soltar(dedoVista);
             dedoVista = 0;
-            // o botao de atirar NAO levanta na troca/reset da vista: levantar
-            // junto fazia o tiro falhar e parecer so toque. Ele fica segurado
-            // o tempo todo, copiando o movimento da vista
-            botaoSegue = null;
-            for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
-                Mapa.Botao b = e.getKey();
-                if (b.segueMira || (b.tipo.equals("segurar") && b.tecla == Mapa.MOUSE_E)) {
-                    botaoSegue = b;
-                }
-            }
             quadro();
             faseVista = DESCER;
             handler.post(etapa);
@@ -719,9 +734,6 @@ public class MapeadorService extends AccessibilityService {
         handler.removeCallbacks(descansar);
         faseVista = LIVRE;
         guardaX = guardaY = 0;
-        trocaSegue = false;
-        guardaSegueX = guardaSegueY = 0;
-        botaoSegue = null;
     }
 
     // Botão esquerdo com a seta na tela: toque no lugar da seta (segurar e arrastar funciona)
