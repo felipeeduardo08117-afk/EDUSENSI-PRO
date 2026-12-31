@@ -1250,8 +1250,59 @@ final class MapeadorOverlay {
         });
     }
 
+    private void botaoPronto(String nome, String tipo) {
+        pedirTecla("Tecla: " + nome, k -> {
+            Mapa.Botao b = criar(nome, tipo, k, 0.55f, 0.60f);
+            selecionado = b;
+            aviso("Arraste até o ícone no jogo.");
+        });
+    }
+
+    private Mapa.Botao criar(String nome, String tipo, int tecla, float x, float y) {
+        Mapa.Botao b = new Mapa.Botao();
+        b.nome = nome;
+        b.tipo = tipo;
+        b.tecla = tecla;
+        b.x = x;
+        b.y = y;
+        b.tamanho = s.mapa.tamGeral;
+        b.alfa = s.mapa.alfaGeral;
+        s.mapa.botoes.add(b);
+        return b;
+    }
+
+    // perfil de partida para Free Fire: posições aproximadas, ajuste arrastando
+    private void perfilFreeFire() {
+        s.salvar();
+        s.criarPerfil();
+        Mapa m = s.mapa;
+        m.joyLigado = true;
+        m.vistaLigada = true;
+        m.vistaX = 0.66f;
+        m.vistaY = 0.36f;
+        criar("Atirar", "segurar", Mapa.MOUSE_E, 0.85f, 0.66f);
+        criar("Mira", "mira", Mapa.MOUSE_D, 0.93f, 0.50f);
+        criar("Pular", "toque", android.view.KeyEvent.KEYCODE_SPACE, 0.94f, 0.70f);
+        criar("Abaixar", "toque", android.view.KeyEvent.KEYCODE_C, 0.86f, 0.88f);
+        criar("Deitar", "toque", android.view.KeyEvent.KEYCODE_Z, 0.94f, 0.88f);
+        criar("Recarregar", "toque", android.view.KeyEvent.KEYCODE_R, 0.76f, 0.84f);
+        criar("Gelo", "toque", android.view.KeyEvent.KEYCODE_Q, 0.74f, 0.66f);
+        criar("Arma 1", "toque", android.view.KeyEvent.KEYCODE_1, 0.45f, 0.90f);
+        criar("Arma 2", "toque", android.view.KeyEvent.KEYCODE_2, 0.55f, 0.90f);
+        criar("Kit", "toque", android.view.KeyEvent.KEYCODE_4, 0.34f, 0.90f);
+        criar("Granada", "habilidade", android.view.KeyEvent.KEYCODE_G, 0.66f, 0.90f);
+        s.salvar();
+        selecionado = null;
+        perfilAberto = 0;
+        aviso("Perfil pronto criado. Arraste cada botão até o ícone do jogo.");
+        abrirHud("botoes");
+        desenhar();
+    }
+
     private void paginaBotoes(LinearLayout l) {
         linha(l, botao("+ Adicionar botão", true, this::novoBotao));
+        linha(l, botao("+ Roda de granadas", false, () -> botaoPronto("Granada", "habilidade")),
+                botao("+ Kit médico", false, () -> botaoPronto("Kit", "toque")));
         nota(l, "1. Aperte a tecla desejada (botão esquerdo = atirar).\n2. Arraste o botão até o lugar.\n"
                 + "3. Toque 2 vezes nele para escolher toque, segurar, mira...");
     }
@@ -1426,6 +1477,10 @@ final class MapeadorOverlay {
         passo(l, "Sensibilidade Y (cima e baixo)", () -> m.sensY, v -> m.sensY = v, 1, 1000, 1, 25, "");
         nota(l, "300 é o padrão. 100 é bem lento, 1000 é bem rápido.");
         linha(l, chave("Inverter cima e baixo", m.inverterY, () -> m.inverterY = !m.inverterY));
+        passo(l, "Pausa na troca do dedo", () -> s.prefs.getInt("troca_ms", 17),
+                v -> s.prefs.edit().putInt("troca_ms", v).apply(), 0, 50, 1, 5, " ms");
+        passo(l, "Voltar ao centro com mouse parado (0 = nunca)", s::descansoMs,
+                v -> s.prefs.edit().putInt("descanso_ms", v).apply(), 0, 500, 1, 10, " ms");
         ajusteFino(l, (dx, dy) -> {
             m.vistaX = limite(m.vistaX + dx / (float) camada.getWidth());
             m.vistaY = limite(m.vistaY + dy / (float) camada.getHeight());
@@ -1446,6 +1501,7 @@ final class MapeadorOverlay {
                     abrirHud("botoes");
                 }),
                 botao("Colar código", false, this::colar));
+        linha(l, botao("+ Perfil pronto Free Fire", false, this::perfilFreeFire));
         for (int n : s.perfis()) {
             Mapa m = s.slot == n ? s.mapa : Mapa.carregar(s.prefs, s.pacote, n);
             linha(l, botao("Perfil " + n + "  ·  " + m.botoes.size() + " botões" + (s.slot == n ? "  ·  EM USO" : ""),
