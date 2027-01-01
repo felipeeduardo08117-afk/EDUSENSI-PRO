@@ -1487,7 +1487,7 @@ final class MapeadorOverlay {
         nota(l, "Deixe o círculo VISTA numa área livre do lado direito. A seta reaparece em cima dele.");
         passo(l, "Sensibilidade X (para os lados)", () -> m.sensX, v -> m.sensX = v, 0, Mapa.SENS_MAX, 1, 25, "");
         passo(l, "Sensibilidade Y (cima e baixo)", () -> m.sensY, v -> m.sensY = v, 0, Mapa.SENS_MAX, 1, 25, "");
-        nota(l, "Vai de 0 a 1500. 330 é o padrão.");
+        nota(l, "Vai de 0 a 1500. 300 é o padrão.");
         barraAceleracao(l);
         ajusteFino(l, (dx, dy) -> {
             m.vistaX = limite(m.vistaX + dx / (float) camada.getWidth());
