@@ -99,7 +99,10 @@ final class Mapa {
     // Vista (câmera)
     boolean vistaLigada = false;
     float vistaX = 0.70f, vistaY = 0.45f;
-    int sensX = 300, sensY = 300;           // 1 a 1000 (500 = o dedo anda o mesmo que o mouse)
+    static final int SENS_PADRAO = 330, SENS_MAX = 1500;
+    // 330 desta escala anda igual ao 130 da escala anterior (130 / 500 por contagem do mouse)
+    static final float SENS_PASSO = 130f / 500f / 330f;
+    int sensX = SENS_PADRAO, sensY = SENS_PADRAO;   // 0 a 1500
     int alfaGeral = 70, tamGeral = 46;      // visibilidade e tamanho aplicados a todos os botões
     boolean inverterY = false;
 
@@ -114,11 +117,17 @@ final class Mapa {
                     .put("jc", joyCorrer).put("jn", joyAndar).put("jfc", joyForcaCorrer).put("jfa", joyForcaAndar);
             o.put("vista", vistaLigada).put("vx", vistaX).put("vy", vistaY)
                     .put("svx", sensX).put("svy", sensY).put("iy", inverterY)
-                    .put("mv", 3).put("ag", alfaGeral).put("tg", tamGeral);
+                    .put("mv", 3).put("esc", 2).put("ag", alfaGeral).put("tg", tamGeral);
             return o.toString();
         } catch (Exception erro) {
             return "{}";
         }
+    }
+
+    // 300 era o padrão de antes: vira o padrão novo
+    private static int converterSens(int antiga) {
+        if (antiga == 300) return SENS_PADRAO;
+        return Math.min(SENS_MAX, Math.round(antiga * 330f / 130f));
     }
 
     static Mapa de(String texto) {
@@ -154,6 +163,11 @@ final class Mapa {
             }
             // 500 era o padrão antigo (rápido demais): vira 300
             if (!o.has("mv") && m.sensX == 500 && m.sensY == 500) m.sensX = m.sensY = 300;
+            // perfil salvo na escala anterior: converte para andar igual
+            if (!o.has("esc") && (o.has("svx") || o.has("sx"))) {
+                m.sensX = converterSens(m.sensX);
+                m.sensY = converterSens(m.sensY);
+            }
             // antes o botão de atirar levantava o dedo da vista a cada tiro: agora vem desligado
             if (o.optInt("mv", 0) < 3) {
                 for (Botao b : m.botoes) b.segueMira = false;
