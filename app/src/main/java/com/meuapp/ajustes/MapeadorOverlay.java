@@ -198,7 +198,6 @@ final class MapeadorOverlay {
 
     void remover() {
         if (captura != null) captura.removeCallbacks(vigia);
-        textoCalibracao(null);
         fecharJanelas();
         tirar(grafico);
         grafico = null;
@@ -303,32 +302,6 @@ final class MapeadorOverlay {
             MapeadorService.origemY = onde[1];
             desenhar();
         });
-    }
-
-    void avisar(String t) {
-        aviso(t);
-    }
-
-    // faixa com o relógio da calibração: aparece no vídeo e casa com o relatório
-    private TextView faixaCal;
-
-    void textoCalibracao(String t) {
-        if (t == null) {
-            tirar(faixaCal);
-            faixaCal = null;
-            return;
-        }
-        if (faixaCal == null) {
-            faixaCal = Estilo.texto(c, t, 15, 0xFFFFFFFF, true);
-            faixaCal.setBackgroundColor(0xFF000000);
-            faixaCal.setGravity(Gravity.CENTER);
-            WindowManager.LayoutParams p = parametros(dp(330), dp(26),
-                    BASE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-            p.x = (s.tela().x - dp(330)) / 2;
-            p.y = 0;
-            wm.addView(faixaCal, p);
-        }
-        faixaCal.setText(t);
     }
 
     private void aviso(String t) {
@@ -1512,15 +1485,10 @@ final class MapeadorOverlay {
                                 !s.prefs.getBoolean("suspender_segurando", false)).apply()));
         if (!m.vistaLigada) return;
         nota(l, "Deixe o círculo VISTA numa área livre do lado direito. A seta reaparece em cima dele.");
-        passo(l, "Sensibilidade X (para os lados)", () -> m.sensX, v -> m.sensX = v, 1, 1000, 1, 25, "");
-        passo(l, "Sensibilidade Y (cima e baixo)", () -> m.sensY, v -> m.sensY = v, 1, 1000, 1, 25, "");
-        nota(l, "300 é o padrão. 100 é bem lento, 1000 é bem rápido.");
+        passo(l, "Sensibilidade X (para os lados)", () -> m.sensX, v -> m.sensX = v, 0, Mapa.SENS_MAX, 1, 25, "");
+        passo(l, "Sensibilidade Y (cima e baixo)", () -> m.sensY, v -> m.sensY = v, 0, Mapa.SENS_MAX, 1, 25, "");
+        nota(l, "Vai de 0 a 1500. 330 é o padrão.");
         barraAceleracao(l);
-        linha(l, botao("Calibrar vista (grava a tela, 46 s)", true, () -> {
-            abrirMenu(false);
-            camada.postDelayed(s::calibrar, 500);
-        }));
-        nota(l, "No treino, parado e de frente para uma parede. Não toque em nada até o fim.");
         ajusteFino(l, (dx, dy) -> {
             m.vistaX = limite(m.vistaX + dx / (float) camada.getWidth());
             m.vistaY = limite(m.vistaY + dy / (float) camada.getHeight());
