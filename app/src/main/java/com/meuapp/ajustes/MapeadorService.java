@@ -694,22 +694,33 @@ public class MapeadorService extends AccessibilityService {
         quadro();
     }
 
-    // O Free Fire gira mais por pixel quanto mais longe o dedo está de onde desceu
-    // (medido nas gravações: perto 1x, uma tela depois quase 2x, mais longe quase 3x).
-    // Para a câmera responder igual em qualquer lugar, o dedo anda menos na mesma proporção.
+    // Curva medida na calibração: o giro por pixel do dedo cresce em linha reta
+    // com a distância de onde ele desceu (giro = c * (r + CURVA_BASE)).
+    // Valores em fração da largura da tela (2408 px no aparelho medido).
+    private static final float CURVA_BASE = 0.035f;  // ~85 px
+    private static final float CURVA_REF = 0.25f;    // ~600 px: onde o dedo anda 1 para 1
+    private static final float PASSO_MAX = 0.01f;    // ~24 px por passo
+
     private void arrastar(Dedo d, float mx, float my) {
         Point t = tela();
         float largura = Math.max(t.x, t.y);
-        float r = (float) Math.hypot(d.x - d.x0, d.y - d.y0);
-        // bem perto de onde desceu o jogo é mais pesado: reforça 40% e vai sumindo até 1/4 de tela
-        float perto = 1f + 0.4f * Math.max(0f, 1f - r / (largura * 0.25f));
-        // meia distância equilibrada; passando de uma tela, segura um pouco mais
-        float k = perto / (1f + r / (0.8f * largura));
-        k /= 1f + 0.15f * Math.max(0f, r / largura - 1f);
-        // voltando de longe ainda saía uns 3 a 4% mais rápido que na ida
-        if (mx * (d.x - d.x0) < 0) k *= 1f - 0.035f * Math.min(1f, r / (largura * 0.5f));
-        d.x += mx * k;
-        d.y += my * k;
+        float base = CURVA_BASE * largura;
+        float ref = CURVA_REF * largura;
+        float total = (float) Math.hypot(mx, my);
+        if (total <= 0f) return;
+        // divide o movimento: perto da vista a correção muda muito de um ponto ao outro
+        int passos = (int) Math.ceil(total * (ref + base) / base / (PASSO_MAX * largura));
+        passos = Math.max(1, Math.min(passos, 200));
+        float px = mx / passos, py = my / passos;
+        for (int i = 0; i < passos; i++) {
+            float r = (float) Math.hypot(d.x - d.x0, d.y - d.y0);
+            float k = (ref + base) / (r + base);
+            // usa o ponto do meio do passo, para ida e volta darem o mesmo resultado
+            float meio = (float) Math.hypot(d.x + px * k * 0.5f - d.x0, d.y + py * k * 0.5f - d.y0);
+            k = (ref + base) / (meio + base);
+            d.x += px * k;
+            d.y += py * k;
+        }
     }
 
     private void etapaVista() {
