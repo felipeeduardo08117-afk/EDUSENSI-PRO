@@ -655,20 +655,21 @@ final class MapeadorOverlay {
                     (x, y) -> {
                         m.joyX = x;
                         m.joyY = y;
-                    }, () -> doisToques("joy", null, "andar"));
+                    }, () -> doisToques("joy", null, "andar"),
+                    m.joyRaio + "," + m.joyExtra + "," + java.util.Arrays.toString(m.joyTeclas));
         }
         if (m.vistaLigada) {
             nova |= posicionar("vista", usadas, bolha("VISTA", false), m.vistaX, m.vistaY, dp(58), m.alfaGeral, (x, y) -> {
                 m.vistaX = x;
                 m.vistaY = y;
-            }, () -> doisToques("vista", null, "vista"));
+            }, () -> doisToques("vista", null, "vista"), "");
         }
         for (Mapa.Botao b : m.botoes) {
             String t = b.nome.isEmpty() ? Mapa.nomeTecla(b.tecla) : b.nome;
             nova |= posicionar(b, usadas, bolha(t, b == selecionado), b.x, b.y, dp(b.tamanho), b.alfa, (x, y) -> {
                 b.x = x;
                 b.y = y;
-            }, () -> doisToques(b, b, "editar"));
+            }, () -> doisToques(b, b, "editar"), t + (b == selecionado));
         }
         // tira as janelinhas que não existem mais
         for (Object k : new HashSet<>(soltas.keySet())) {
@@ -747,7 +748,7 @@ final class MapeadorOverlay {
 
     // Devolve true quando precisou criar uma janela nova
     private boolean posicionar(Object chave, Set<Object> usadas, View v, float fx, float fy, int tam, int alfa,
-                               Posicao mover, Runnable tocar) {
+                               Posicao mover, Runnable tocar, String marca) {
         int x = Math.round(fx * camada.getWidth() - tam / 2f), y = Math.round(fy * camada.getHeight() - tam / 2f);
         if (!arrastando()) {
             v.setAlpha(alfa / 100f);
@@ -759,7 +760,11 @@ final class MapeadorOverlay {
         usadas.add(chave);
         FrameLayout janela = soltas.get(chave);
         boolean nova = janela == null;
+        // nada mudou nesta janelinha: não mexe nela (cada atualização custa e travava o menu)
+        String agora = System.identityHashCode(s.mapa) + "|" + x + "|" + y + "|" + tam + "|" + alfa + "|" + marca;
+        if (!nova && agora.equals(janela.getTag())) return false;
         if (nova) janela = new FrameLayout(c);
+        janela.setTag(agora);
         janela.removeAllViews();
         v.setAlpha(Math.max(12, alfa) / 100f);   // no menu nunca some de todo
         janela.addView(v, new FrameLayout.LayoutParams(tam, tam));
@@ -780,6 +785,7 @@ final class MapeadorOverlay {
                 float dx = e.getRawX() - ini[0], dy = e.getRawY() - ini[1];
                 if (Math.abs(dx) + Math.abs(dy) > dp(5)) andou[0] = true;
                 if (andou[0]) {
+                    alvo.setTag(null);   // arrastada: o próximo desenho confere a posição
                     p.x = Math.round(ini[2] + dx);
                     p.y = Math.round(ini[3] + dy);
                     atualizar(alvo, p);
