@@ -48,6 +48,7 @@ public class MapeadorService extends AccessibilityService {
     // ---------- dedos na tela ----------
     private static class Dedo {
         float x, y;
+        float x0, y0;        // onde desceu
         long inicio;         // quando desceu na tela
         long fim;            // 0 = fica até soltar
         boolean solto;
@@ -655,8 +656,7 @@ public class MapeadorService extends AccessibilityService {
             Mapa.Botao b = e.getKey();
             Dedo d = dedos.get(e.getValue());
             if (d == null || !acompanhaMouse(b)) continue;
-            d.x += mx;   // sem borda: o mesmo dedo segue para fora da tela
-            d.y += my;
+            arrastar(d, mx, my);   // sem borda: o mesmo dedo segue para fora da tela
             quadro();
             return;
         }
@@ -682,9 +682,19 @@ public class MapeadorService extends AccessibilityService {
             etapaVista();
             return;
         }
-        d.x += mx;
-        d.y += my;
+        arrastar(d, mx, my);
         quadro();
+    }
+
+    // O Free Fire gira mais por pixel quanto mais longe o dedo está de onde desceu
+    // (medido nas gravações: perto 1x, uma tela depois quase 2x, mais longe quase 3x).
+    // Para a câmera responder igual em qualquer lugar, o dedo anda menos na mesma proporção.
+    private void arrastar(Dedo d, float mx, float my) {
+        Point t = tela();
+        float alcance = 0.8f * Math.max(t.x, t.y);
+        float k = 1f / (1f + (float) Math.hypot(d.x - d.x0, d.y - d.y0) / alcance);
+        d.x += mx * k;
+        d.y += my * k;
     }
 
     private void etapaVista() {
@@ -772,8 +782,8 @@ public class MapeadorService extends AccessibilityService {
     private int descer(float x, float y, long duracao) {
         Dedo d = new Dedo();
         d.inicio = SystemClock.uptimeMillis();
-        d.x = x;
-        d.y = y;
+        d.x = d.x0 = x;
+        d.y = d.y0 = y;
         if (duracao > 0) d.fim = SystemClock.uptimeMillis() + duracao;
         int id = proximoId++;
         dedos.put(id, d);
