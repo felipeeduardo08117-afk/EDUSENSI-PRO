@@ -357,7 +357,6 @@ public class MapeadorService extends AccessibilityService {
                         limparVista();
                     }
                     quadro();
-                    if (b.tecla == Mapa.MOUSE_E) handler.postDelayed(replantar, PAUSA_TROCA);
                 };
                 break;
             case "alternar":
@@ -399,8 +398,14 @@ public class MapeadorService extends AccessibilityService {
         }
         agendados.put(b, acao);
         // sem atraso, o toque sai na mesma hora: um clique rápido não se perde e segurar não tem intervalo
-        if (b.atraso <= 0) acao.run();
-        else handler.postDelayed(acao, b.atraso);
+        long atraso = b.atraso;
+        if (b.tipo.equals("segurar") && b.tecla == Mapa.MOUSE_E) {
+            // o dedo da vista tem que entrar ANTES do dedo do tiro: posto depois, o jogo não gira com ele
+            esperaTiro = replantarVista() ? 2 * PAUSA_TROCA : 0;
+            atraso += esperaTiro;
+        }
+        if (atraso <= 0) acao.run();
+        else handler.postDelayed(acao, atraso);
     }
 
     private void largar(Mapa.Botao b) {
@@ -419,13 +424,14 @@ public class MapeadorService extends AccessibilityService {
                 quadro();
                 if (b.tecla == Mapa.MOUSE_E) {   // depois que o dedo do tiro sair de fato
                     Long quando = apertadoEm.get(b);
-                    long resta = quando == null ? 0 : b.duracao - (SystemClock.uptimeMillis() - quando);
+                    long resta = quando == null ? 0 : b.duracao + esperaTiro - (SystemClock.uptimeMillis() - quando);
                     handler.postDelayed(replantar, Math.max(0, resta) + PAUSA_TROCA);
                 }
             };
             // soltou antes do delay acabar: o toque ainda acontece, e solta logo depois
             Long desde = apertadoEm.get(b);
-            long falta = desde == null ? 0 : b.atraso - (SystemClock.uptimeMillis() - desde);
+            long extra = b.tecla == Mapa.MOUSE_E ? esperaTiro : 0;
+            long falta = desde == null ? 0 : b.atraso + extra - (SystemClock.uptimeMillis() - desde);
             if (falta > 0) {
                 soltando.put(b, soltura);
                 handler.postDelayed(soltura, falta + 1);
@@ -665,17 +671,19 @@ public class MapeadorService extends AccessibilityService {
 
     // Como no GG Mouse Pro: o mesmo dedo segue para fora da tela, sem trocar.
     // Só o toque inicial precisa ser dentro dela.
-    // Ao atirar (e ao soltar o tiro) o jogo passa a contar o arrasto da vista a partir de onde o
-    // dedo está, e a nossa correção continuava contando da vista: ficava pesado até suspender.
-    // Colocar o dedo de novo na vista zera os dois juntos.
-    private final Runnable replantar = this::replantarVista;
+    // Ao atirar o jogo passa a contar o arrasto da vista a partir de onde o dedo está, e a nossa
+    // correção continuava contando da vista: ficava pesado. Colocar o dedo de novo na vista
+    // (antes do tiro, e depois de soltar) zera os dois juntos.
+    private final Runnable replantar = () -> replantarVista();
+    private long esperaTiro = 0;
 
-    private void replantarVista() {
-        if (!mira || mapa == null || !mapa.vistaLigada || faseVista != LIVRE) return;
+    private boolean replantarVista() {
+        if (!mira || mapa == null || !mapa.vistaLigada || faseVista != LIVRE) return false;
         Dedo d = dedos.get(dedoVista);
-        if (d == null || Math.hypot(d.x - d.x0, d.y - d.y0) < dp(30)) return;   // já está na vista
+        if (d == null || Math.hypot(d.x - d.x0, d.y - d.y0) < dp(30)) return false;  // já está na vista
         faseVista = LEVANTAR;
         etapaVista();
+        return true;
     }
 
     private void aplicarVista(float mx, float my) {
