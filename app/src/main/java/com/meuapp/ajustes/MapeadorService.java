@@ -71,6 +71,16 @@ public class MapeadorService extends AccessibilityService {
     private final HashMap<Mapa.Botao, Runnable> soltando = new HashMap<>();   // soltura à espera do delay
     private final HashMap<Mapa.Botao, Integer> ultimoDedo = new HashMap<>();
 
+    private final HashMap<Mapa.Botao, Runnable> toquesAoSoltar = new HashMap<>();
+    // aceleração do mouse (peso): movimento rápido que ainda falta entregar
+    private static final long PASSO_PESO = 8;      // ms
+    private static final int DESCANSO_MS = 70;     // mouse parado: a vista volta ao ponto
+    private static final int PAUSA_TROCA = 17;     // um quadro do jogo
+    private float pesoX, pesoY;
+    private long ultimoPeso;
+    private boolean pesoMarcado;
+    private final Runnable liberarPeso = this::entregarPeso;
+
     // limite de envios do mouse por segundo (Hz); o movimento é somado, nada se perde
     private float pendX, pendY;
     private long ultimoEnvio;
@@ -215,6 +225,8 @@ public class MapeadorService extends AccessibilityService {
         miraAberta.clear();
         for (Runnable r : soltando.values()) handler.removeCallbacks(r);
         soltando.clear();
+        for (Runnable r : toquesAoSoltar.values()) handler.removeCallbacks(r);
+        toquesAoSoltar.clear();
         apertadoEm.clear();
         ultimoDedo.clear();
         limparMouse();
@@ -392,6 +404,7 @@ public class MapeadorService extends AccessibilityService {
     }
 
     private void largar(Mapa.Botao b) {
+        agendarToqueAoSoltar(b);
         if (b.tipo.equals("mira")) {
             largarMira(b);
             return;
@@ -420,6 +433,25 @@ public class MapeadorService extends AccessibilityService {
             if (b.atraso <= 0) toque.run();
             else handler.postDelayed(toque, b.atraso);
         }
+    }
+
+    // opção "Tocar ao soltar": um toque a mais quando a tecla sobe
+    private void agendarToqueAoSoltar(Mapa.Botao b) {
+        Long desde = apertadoEm.get(b);
+        if (!b.aoSoltar || b.tipo.equals("soltar") || desde == null) return;
+        // espera o toque do aperto sair da tela, para o jogo ver dois toques separados
+        long fimDoAperto = desde + b.atraso + Math.max(50, b.duracao) + 30;
+        if (b.tipo.equals("mira")) fimDoAperto += Math.max(30, b.duracao) + 50;
+        long espera = Math.max(b.soltarAtraso, fimDoAperto - SystemClock.uptimeMillis());
+        Runnable antigo = toquesAoSoltar.remove(b);
+        if (antigo != null) handler.removeCallbacks(antigo);
+        Runnable toque = () -> {
+            toquesAoSoltar.remove(b);
+            Point t = tela();
+            tocar(b.x * t.x, b.y * t.y, b.soltarDuracao);
+        };
+        toquesAoSoltar.put(b, toque);
+        handler.postDelayed(toque, Math.max(0, espera));
     }
 
     // cada toque no botão abre ou fecha a mira: a sensibilidade reduzida acompanha
@@ -537,32 +569,65 @@ public class MapeadorService extends AccessibilityService {
         float dx = pendX, dy = pendY;
         pendX = pendY = 0;
         ultimoEnvio = System.nanoTime();
-        if ((dx != 0 || dy != 0) && mira && overlay != null) moverVista(dx, dy);
+        if ((dx == 0 && dy == 0) || !mira || overlay == null) return;
+        if (prefs.getInt("peso_mouse", 0) <= 0) {
+            moverVista(dx, dy);
+            return;
+        }
+        pesoX += dx;
+        pesoY += dy;
+        if (!pesoMarcado) {
+            if (SystemClock.uptimeMillis() - ultimoPeso >= PASSO_PESO) entregarPeso();
+            else {
+                pesoMarcado = true;
+                handler.postDelayed(liberarPeso, PASSO_PESO);
+            }
+        }
+    }
+
+    // Movimento lento passa inteiro. O que passa do limite sai aos poucos: dá peso no puxão
+    // rápido e depois entrega tudo. Para cima pesa o máximo; para os lados e para baixo, metade.
+    private void entregarPeso() {
+        pesoMarcado = false;
+        ultimoPeso = SystemClock.uptimeMillis();
+        if (!mira || overlay == null) {
+            pesoX = pesoY = 0;
+            return;
+        }
+        int nivel = Math.min(12, prefs.getInt("peso_mouse", 0));
+        float dx = parte(pesoX, 15, nivel * 0.5f);
+        float dy = parte(pesoY, 6, pesoY < 0 ? nivel : nivel * 0.5f);
+        pesoX -= dx;
+        pesoY -= dy;
+        if (dx != 0 || dy != 0) moverVista(dx, dy);
+        if (pesoX != 0 || pesoY != 0) {
+            pesoMarcado = true;
+            handler.postDelayed(liberarPeso, PASSO_PESO);
+        }
+    }
+
+    private float parte(float falta, float livre, float forca) {
+        float n = Math.abs(falta);
+        if (n <= livre + 0.5f) return falta;
+        return Math.signum(falta) * (livre + (n - livre) * (1f - forca / 14f));
     }
 
     private void limparMouse() {
         handler.removeCallbacks(despejar);
         envioMarcado = false;
         pendX = pendY = 0;
-    }
-
-    // volta ao centro só numa parada de verdade, para não trocar no meio de um giro lento
-    int descansoMs() {
-        return prefs.getInt("descanso_ms", 150);
-    }
-
-    // tempo entre o dedo novo descer e começar a andar
-    private int pausaTroca() {
-        return prefs.getInt("troca_ms", 17);
+        handler.removeCallbacks(liberarPeso);
+        pesoMarcado = false;
+        pesoX = pesoY = 0;
     }
 
     // o botão esquerdo em "Segurar" sempre acompanha o mouse; outros, só se marcados
     private boolean acompanhaMouse(Mapa.Botao b) {
-        return b.segueMira || (b.tipo.equals("segurar") && b.tecla == Mapa.MOUSE_E);
+        return b.tipo.equals("segurar") && b.tecla == Mapa.MOUSE_E;
     }
 
     private void moverVista(float dx, float dy) {
-        float kx = mapa.sensX / 500f, ky = mapa.sensY / 500f * (mapa.inverterY ? -1 : 1);
+        float kx = mapa.sensX / 500f, ky = mapa.sensY / 500f;
         int precisao = 100;
         for (Mapa.Botao b : precisos) precisao = Math.min(precisao, b.precisao);
         kx *= precisao / 100f;
@@ -600,8 +665,7 @@ public class MapeadorService extends AccessibilityService {
         // 3) vista normal
         if (!mapa.vistaLigada) return;
         handler.removeCallbacks(descansar);
-        int parado = descansoMs();
-        if (parado > 0) handler.postDelayed(descansar, parado);
+        handler.postDelayed(descansar, DESCANSO_MS);
         if (overlay != null) overlay.graficoMouse(mx, my);
         if (faseVista != LIVRE) {
             guardaX += mx;
@@ -651,7 +715,7 @@ public class MapeadorService extends AccessibilityService {
             quadro();
             faseVista = VOLTAR;
             // o jogo precisa de um quadro para ver o dedo novo antes de ele andar
-            handler.postDelayed(etapa, pausaTroca());
+            handler.postDelayed(etapa, PAUSA_TROCA);
         } else if (faseVista == VOLTAR) {
             // o movimento guardado entra em fatias, nunca de uma vez: despejar tudo
             // num quadro so e o "acelera do nada" que o jogo corta
