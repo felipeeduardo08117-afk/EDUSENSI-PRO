@@ -216,6 +216,7 @@ public class MapeadorService extends AccessibilityService {
 
     // Levanta todos os dedos e esquece as teclas apertadas (evita tecla "grudada")
     void soltarTudo() {
+        cancelarCalibracao();
         for (Runnable r : agendados.values()) handler.removeCallbacks(r);
         agendados.clear();
         preso.clear();
@@ -250,6 +251,13 @@ public class MapeadorService extends AccessibilityService {
             if (baixo && e.getRepeatCount() == 0) {
                 if (k == KeyEvent.KEYCODE_ESCAPE) overlay.cancelarEscolha();
                 else overlay.teclaEscolhida(k);
+            }
+            return true;
+        }
+        if (calibrando) {   // qualquer tecla cancela a calibração
+            if (baixo && e.getRepeatCount() == 0) {
+                soltarTudo();
+                overlay.avisar("Calibração cancelada");
             }
             return true;
         }
@@ -698,6 +706,8 @@ public class MapeadorService extends AccessibilityService {
         // meia distância equilibrada; passando de uma tela, segura um pouco mais
         float k = perto / (1f + r / (0.8f * largura));
         k /= 1f + 0.15f * Math.max(0f, r / largura - 1f);
+        // voltando de longe ainda saía uns 3 a 4% mais rápido que na ida
+        if (mx * (d.x - d.x0) < 0) k *= 1f - 0.035f * Math.min(1f, r / (largura * 0.5f));
         d.x += mx * k;
         d.y += my * k;
     }
@@ -777,6 +787,117 @@ public class MapeadorService extends AccessibilityService {
 
     void rolarSeta(float x, float y, boolean paraCima) {
         deslizar(x, y, paraCima ? 1 : 0, dp(90), 90);
+    }
+
+    // ---------- calibração ----------
+    // Move um dedo sozinho, em velocidade constante e SEM compensação, enquanto a tela é gravada.
+    // O vídeo mostra quanto a câmera girou; o relatório diz onde o dedo estava em cada instante.
+    private static final String PASTA_CAL = "/sdcard/Download/";
+    private static final long CAL_ESPERA = 3000, CAL_TRECHO = 10000, CAL_PAUSA = 800;
+    private static final float CAL_TELAS = 2.5f;    // até onde o dedo vai, em larguras de tela
+    private static final float[][] CAL_ROTEIRO = {{0, 1}, {1, 0}, {0, -1}, {-1, 0}};
+    private static final String[] CAL_NOMES = {"direita indo", "direita voltando",
+            "esquerda indo", "esquerda voltando"};
+    private boolean calibrando = false;
+    private long calInicio;
+    private int calDedo;
+    private final StringBuilder calLog = new StringBuilder();
+    private final Runnable calPasso = this::passoCalibracao;
+
+    void calibrar() {
+        if (!motorTurbo() || !mapa.vistaLigada) {
+            overlay.avisar("Ligue o Shizuku e a Vista antes de calibrar");
+            return;
+        }
+        soltarTudo();
+        definirMira(false);
+        Point t = tela();
+        int alto = 720, largo = Math.round(t.x * (float) alto / t.y / 2f) * 2;
+        long total = CAL_ESPERA + CAL_ROTEIRO.length * (CAL_TRECHO + CAL_PAUSA);
+        comandoSolto("screenrecord --bit-rate 2500000 --size " + largo + "x" + alto
+                + " --time-limit " + (total / 1000 + 2) + " " + PASTA_CAL + "edusense_calibracao.mp4");
+        calLog.setLength(0);
+        calLog.append("tela=").append(t.x).append('x').append(t.y)
+                .append(" dp=").append(getResources().getDisplayMetrics().density)
+                .append("\nvista=").append(mapa.vistaX * t.x).append(',').append(mapa.vistaY * t.y)
+                .append(" sensX=").append(mapa.sensX).append(" sensY=").append(mapa.sensY)
+                .append(" gravacao=").append(largo).append('x').append(alto)
+                .append("\nt_ms;trecho;x;y\n");
+        calibrando = true;
+        calDedo = 0;
+        calInicio = SystemClock.uptimeMillis();
+        passoCalibracao();
+    }
+
+    private void passoCalibracao() {
+        if (!calibrando || overlay == null) return;
+        long ms = SystemClock.uptimeMillis() - calInicio;
+        Point t = tela();
+        float cx = mapa.vistaX * t.x, cy = mapa.vistaY * t.y;
+        if (ms < CAL_ESPERA) {
+            overlay.textoCalibracao("CAL " + ms + "  começa em " + ((CAL_ESPERA - ms) / 1000 + 1));
+        } else {
+            long andado = ms - CAL_ESPERA;
+            int trecho = (int) (andado / (CAL_TRECHO + CAL_PAUSA));
+            if (trecho >= CAL_ROTEIRO.length) {
+                terminarCalibracao();
+                return;
+            }
+            float f = Math.min(1f, (andado % (CAL_TRECHO + CAL_PAUSA)) / (float) CAL_TRECHO);
+            float de = CAL_ROTEIRO[trecho][0], ate = CAL_ROTEIRO[trecho][1];
+            float x = cx + (de + (ate - de) * f) * CAL_TELAS * t.x;
+            if (calDedo == 0) calDedo = descer(cx, cy, 0);
+            else mover(calDedo, x, cy);
+            quadro();
+            calLog.append(ms).append(';').append(trecho + 1).append(';')
+                    .append(Math.round(x)).append(';').append(Math.round(cy)).append('\n');
+            overlay.textoCalibracao("CAL " + ms + "  " + (trecho + 1) + "/4 " + CAL_NOMES[trecho]
+                    + "  X " + Math.round(x));
+        }
+        handler.postDelayed(calPasso, 8);
+    }
+
+    private void terminarCalibracao() {
+        calibrando = false;
+        soltar(calDedo);
+        calDedo = 0;
+        quadro();
+        salvarRelatorio();
+        if (overlay != null) {
+            overlay.textoCalibracao(null);
+            overlay.avisar("Calibração salva na pasta Download");
+        }
+    }
+
+    private void cancelarCalibracao() {
+        if (!calibrando) return;
+        calibrando = false;
+        handler.removeCallbacks(calPasso);
+        soltar(calDedo);
+        calDedo = 0;
+        comandoSolto("pkill -INT screenrecord");
+        if (overlay != null) overlay.textoCalibracao(null);
+    }
+
+    private void salvarRelatorio() {
+        final String texto = calLog.toString();
+        new Thread(() -> {
+            try {
+                Process p = Nucleo.abrirProcesso("cat > " + PASTA_CAL + "edusense_calibracao.txt");
+                try (BufferedWriter w = new BufferedWriter(new OutputStreamWriter(p.getOutputStream()))) {
+                    w.write(texto);
+                }
+                p.waitFor();
+            } catch (Exception erro) {
+                handler.post(() -> {
+                    if (overlay != null) overlay.avisar("Não consegui salvar o relatório");
+                });
+            }
+        }, "relatorio").start();
+    }
+
+    private void comandoSolto(String comando) {
+        new Thread(() -> Nucleo.executar(comando), "comando").start();
     }
 
     // ---------- toques ----------
