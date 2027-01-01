@@ -20,6 +20,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -1370,10 +1371,6 @@ final class MapeadorOverlay {
         if (t.equals("mira")) {
             passo(l, "Conta como segurar após", () -> b.tempoMira, v -> b.tempoMira = v, 0, 1000, 10, 50, " ms");
         }
-        if (t.equals("segurar")) {
-            linha(l, chave("Mouse arrasta este botão", b.segueMira, () -> b.segueMira = !b.segueMira));
-            nota(l, "Desligado, a vista nunca é afetada por este botão. Ligado, o dedo da vista sai enquanto você segura.");
-        }
         if (t.equals("deslizar")) {
             String[] dir = {"Cima", "Baixo", "Esquerda", "Direita"};
             linha(l, botao("Direção: " + dir[b.direcao], false, () -> {
@@ -1384,6 +1381,15 @@ final class MapeadorOverlay {
         }
         if (t.equals("deslizar") || t.equals("habilidade")) {
             passo(l, "Distância", () -> b.distancia, v -> b.distancia = v, 30, 400, 10, 0, "");
+        }
+
+        if (!t.equals("soltar")) {
+            secaoEditor(l, "AO SOLTAR A TECLA");
+            linha(l, chave("Tocar ao soltar", b.aoSoltar, () -> b.aoSoltar = !b.aoSoltar));
+            if (b.aoSoltar) {
+                passo(l, "Duração do toque", () -> b.soltarDuracao, v -> b.soltarDuracao = v, 0, 1500, 5, 50, " ms");
+                passo(l, "Delay do toque", () -> b.soltarAtraso, v -> b.soltarAtraso = v, 0, 1000, 5, 50, " ms");
+            }
         }
 
         secaoEditor(l, "MAIS");
@@ -1476,15 +1482,38 @@ final class MapeadorOverlay {
         passo(l, "Sensibilidade X (para os lados)", () -> m.sensX, v -> m.sensX = v, 1, 1000, 1, 25, "");
         passo(l, "Sensibilidade Y (cima e baixo)", () -> m.sensY, v -> m.sensY = v, 1, 1000, 1, 25, "");
         nota(l, "300 é o padrão. 100 é bem lento, 1000 é bem rápido.");
-        linha(l, chave("Inverter cima e baixo", m.inverterY, () -> m.inverterY = !m.inverterY));
-        passo(l, "Pausa na troca do dedo", () -> s.prefs.getInt("troca_ms", 17),
-                v -> s.prefs.edit().putInt("troca_ms", v).apply(), 0, 50, 1, 5, " ms");
-        passo(l, "Voltar ao centro com mouse parado (0 = nunca)", s::descansoMs,
-                v -> s.prefs.edit().putInt("descanso_ms", v).apply(), 0, 500, 1, 10, " ms");
+        barraAceleracao(l);
         ajusteFino(l, (dx, dy) -> {
             m.vistaX = limite(m.vistaX + dx / (float) camada.getWidth());
             m.vistaY = limite(m.vistaY + dy / (float) camada.getHeight());
         });
+    }
+
+    private void barraAceleracao(LinearLayout l) {
+        int atual = s.prefs.getInt("peso_mouse", 0);
+        TextView rotulo = Estilo.texto(c, "Aceleração do mouse: " + atual, 11, Estilo.TEXTO, false);
+        rotulo.setPadding(dp(3), dp(9), dp(3), dp(3));
+        l.addView(rotulo);
+        SeekBar barra = new SeekBar(c);
+        barra.setMax(12);
+        barra.setProgress(atual);
+        barra.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar b, int valor, boolean doUsuario) {
+                rotulo.setText("Aceleração do mouse: " + valor);
+                s.prefs.edit().putInt("peso_mouse", valor).apply();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar b) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar b) {
+            }
+        });
+        l.addView(barra, new LinearLayout.LayoutParams(-1, dp(36)));
+        nota(l, "0 = normal. Quanto maior, mais peso no puxão rápido, principalmente para cima.");
     }
 
     private void copiar(Mapa m, int n) {
