@@ -350,7 +350,7 @@ public class MapeadorService extends AccessibilityService {
                     int novo = descer(x, y, 0);
                     preso.put(b, novo);
                     ultimoDedo.put(b, novo);
-                    if (acompanhaMouse(b) || b.tipo.equals("habilidade")) {
+                    if (b.tipo.equals("habilidade")) {   // atirar não levanta a vista
                         // este dedo passa a girar a câmera: o da vista sai enquanto ele estiver apertado
                         soltar(dedoVista);
                         dedoVista = 0;
@@ -620,11 +620,6 @@ public class MapeadorService extends AccessibilityService {
         pesoX = pesoY = 0;
     }
 
-    // o botão esquerdo em "Segurar" sempre acompanha o mouse; outros, só se marcados
-    private boolean acompanhaMouse(Mapa.Botao b) {
-        return b.tipo.equals("segurar") && b.tecla == Mapa.MOUSE_E;
-    }
-
     private void moverVista(float dx, float dy) {
         float kx = mapa.sensX * Mapa.SENS_PASSO, ky = mapa.sensY * Mapa.SENS_PASSO;
         int precisao = 100;
@@ -651,16 +646,7 @@ public class MapeadorService extends AccessibilityService {
             quadro();
             return;
         }
-        // 2) botão de atirar segurado: o mouse arrasta o próprio dedo do tiro
-        for (Map.Entry<Mapa.Botao, Integer> e : preso.entrySet()) {
-            Mapa.Botao b = e.getKey();
-            Dedo d = dedos.get(e.getValue());
-            if (d == null || !acompanhaMouse(b)) continue;
-            arrastar(d, mx, my);   // sem borda: o mesmo dedo segue para fora da tela
-            quadro();
-            return;
-        }
-        // 3) vista normal
+        // 2) vista normal: o botão de atirar fica parado e este dedo continua girando junto
         if (!mapa.vistaLigada) return;
         if (overlay != null) overlay.graficoMouse(mx, my);
         if (faseVista != LIVRE) {
