@@ -74,10 +74,8 @@ public class MapeadorService extends AccessibilityService {
     private final HashMap<Mapa.Botao, Runnable> toquesAoSoltar = new HashMap<>();
     // aceleração do mouse (peso): movimento rápido que ainda falta entregar
     private static final long PASSO_PESO = 8;      // ms
-    private static final int DESCANSO_MS = 100;    // mouse parado: a vista volta ao ponto
-    private static final int PAUSA_TROCA = 17;     // um quadro do jogo
+    private static final int PAUSA_TROCA = 12;     // cerca de um quadro do jogo
     private float pesoX, pesoY;
-    private float volta;                           // quanto o mouse já voltou em direção ao ponto da vista
     private long ultimoPeso;
     private boolean pesoMarcado;
     private final Runnable liberarPeso = this::entregarPeso;
@@ -97,7 +95,6 @@ public class MapeadorService extends AccessibilityService {
     private float guardaX, guardaY;               // movimento que chegou durante a troca
     private int ultimoSlotVista = -1;
     private final Runnable etapa = this::etapaVista;
-    private final Runnable descansar = this::recentrarVista;
     private boolean mira = false;       // false = seta na tela; true = mouse controla a vista
 
     // ---------- injetor ----------
@@ -665,8 +662,6 @@ public class MapeadorService extends AccessibilityService {
         }
         // 3) vista normal
         if (!mapa.vistaLigada) return;
-        handler.removeCallbacks(descansar);
-        handler.postDelayed(descansar, DESCANSO_MS);
         if (overlay != null) overlay.graficoMouse(mx, my);
         if (faseVista != LIVRE) {
             guardaX += mx;
@@ -684,20 +679,6 @@ public class MapeadorService extends AccessibilityService {
             guardaX += mx;
             guardaY += my;
             faseVista = DESCER;
-            etapaVista();
-            return;
-        }
-        // Dedo longe para um lado e o mouse virou de volta: a volta acelerava. Troca o dedo
-        // bem nessa virada (mouse quase parado), e a sensibilidade recomeça igual à ajustada.
-        Point t = tela();
-        float longe = d.x - mapa.vistaX * t.x;
-        if (Math.abs(longe) > t.x * 0.40f && mx * longe < 0) volta += Math.abs(mx);
-        else if (mx != 0) volta = 0;
-        if (volta > dp(3)) {
-            volta = 0;
-            guardaX += mx;
-            guardaY += my;
-            faseVista = LEVANTAR;
             etapaVista();
             return;
         }
@@ -757,24 +738,10 @@ public class MapeadorService extends AccessibilityService {
         }
     }
 
-    // mouse parado: o dedo volta ao começo sem mexer a câmera
-    private void recentrarVista() {
-        Dedo d = dedos.get(dedoVista);
-        if (d == null || overlay == null || !mira || faseVista != LIVRE) return;
-        Point t = tela();
-        boolean longeX = Math.abs(d.x - mapa.vistaX * t.x) > dp(24);
-        boolean longeY = Math.abs(d.y - mapa.vistaY * t.y) > dp(24);
-        if (!longeX && !longeY) return;
-        faseVista = LEVANTAR;
-        etapaVista();
-    }
-
     private void limparVista() {
         handler.removeCallbacks(etapa);
-        handler.removeCallbacks(descansar);
         faseVista = LIVRE;
         guardaX = guardaY = 0;
-        volta = 0;
     }
 
     // Botão esquerdo com a seta na tela: toque no lugar da seta (segurar e arrastar funciona)
