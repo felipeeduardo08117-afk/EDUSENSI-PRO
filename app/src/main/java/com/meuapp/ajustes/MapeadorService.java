@@ -74,9 +74,10 @@ public class MapeadorService extends AccessibilityService {
     private final HashMap<Mapa.Botao, Runnable> toquesAoSoltar = new HashMap<>();
     // aceleração do mouse (peso): movimento rápido que ainda falta entregar
     private static final long PASSO_PESO = 8;      // ms
-    private static final int DESCANSO_MS = 70;     // mouse parado: a vista volta ao ponto
+    private static final int DESCANSO_MS = 100;    // mouse parado: a vista volta ao ponto
     private static final int PAUSA_TROCA = 17;     // um quadro do jogo
     private float pesoX, pesoY;
+    private float volta;                           // quanto o mouse já voltou em direção ao ponto da vista
     private long ultimoPeso;
     private boolean pesoMarcado;
     private final Runnable liberarPeso = this::entregarPeso;
@@ -686,6 +687,20 @@ public class MapeadorService extends AccessibilityService {
             etapaVista();
             return;
         }
+        // Dedo longe para um lado e o mouse virou de volta: a volta acelerava. Troca o dedo
+        // bem nessa virada (mouse quase parado), e a sensibilidade recomeça igual à ajustada.
+        Point t = tela();
+        float longe = d.x - mapa.vistaX * t.x;
+        if (Math.abs(longe) > t.x * 0.40f && mx * longe < 0) volta += Math.abs(mx);
+        else if (mx != 0) volta = 0;
+        if (volta > dp(3)) {
+            volta = 0;
+            guardaX += mx;
+            guardaY += my;
+            faseVista = LEVANTAR;
+            etapaVista();
+            return;
+        }
         d.x += mx;
         d.y += my;
         quadro();
@@ -759,6 +774,7 @@ public class MapeadorService extends AccessibilityService {
         handler.removeCallbacks(descansar);
         faseVista = LIVRE;
         guardaX = guardaY = 0;
+        volta = 0;
     }
 
     // Botão esquerdo com a seta na tela: toque no lugar da seta (segurar e arrastar funciona)
