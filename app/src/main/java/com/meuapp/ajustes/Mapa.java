@@ -48,13 +48,16 @@ final class Mapa {
         int precisao = 100;                 // % da sensibilidade da vista enquanto estiver ativo
         int tamanho = 46, alfa = 70;
         boolean segueMira = false;          // o dedo acompanha o mouse (botão de atirar)
+        boolean aoSoltar = false;           // toque extra quando a tecla sobe
+        int soltarDuracao = 0, soltarAtraso = 0;
 
         JSONObject json() throws Exception {
             JSONObject o = new JSONObject();
             o.put("tipo", tipo).put("nome", nome).put("tecla", tecla).put("x", x).put("y", y)
                     .put("duracao", duracao).put("atraso", atraso).put("intervalo", intervalo)
                     .put("direcao", direcao).put("distancia", distancia).put("precisao", precisao)
-                    .put("tamanho", tamanho).put("alfa", alfa).put("segueMira", segueMira).put("tm", tempoMira).put("v", 2);
+                    .put("tamanho", tamanho).put("alfa", alfa).put("segueMira", segueMira).put("tm", tempoMira).put("v", 2)
+                    .put("as", aoSoltar).put("sd", soltarDuracao).put("sa", soltarAtraso);
             return o;
         }
 
@@ -74,7 +77,9 @@ final class Mapa {
             b.precisao = o.optInt("precisao", 100);
             b.tamanho = o.optInt("tamanho", 46);
             b.alfa = o.optInt("alfa", 70);
-            b.segueMira = o.optBoolean("segueMira", false);
+            b.aoSoltar = o.optBoolean("as", false);
+            b.soltarDuracao = o.optInt("sd", 0);
+            b.soltarAtraso = o.optInt("sa", 0);
             b.tempoMira = o.optInt("tm", 240);
             return b;
         }
