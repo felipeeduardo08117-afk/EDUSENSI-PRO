@@ -691,8 +691,13 @@ public class MapeadorService extends AccessibilityService {
     // Para a câmera responder igual em qualquer lugar, o dedo anda menos na mesma proporção.
     private void arrastar(Dedo d, float mx, float my) {
         Point t = tela();
-        float alcance = 0.8f * Math.max(t.x, t.y);
-        float k = 1f / (1f + (float) Math.hypot(d.x - d.x0, d.y - d.y0) / alcance);
+        float largura = Math.max(t.x, t.y);
+        float r = (float) Math.hypot(d.x - d.x0, d.y - d.y0);
+        // bem perto de onde desceu o jogo é mais pesado: reforça 40% e vai sumindo até 1/4 de tela
+        float perto = 1f + 0.4f * Math.max(0f, 1f - r / (largura * 0.25f));
+        // meia distância equilibrada; passando de uma tela, segura um pouco mais
+        float k = perto / (1f + r / (0.8f * largura));
+        k /= 1f + 0.15f * Math.max(0f, r / largura - 1f);
         d.x += mx * k;
         d.y += my * k;
     }
